@@ -1,0 +1,107 @@
+export const GENERATED_LAYER_NAME = 'generated';
+export const AO_LAYER_NAME = 'AO';
+
+function isPluginLayer(layer: TextureLayer): boolean {
+  return layer.name === GENERATED_LAYER_NAME || layer.name === AO_LAYER_NAME;
+}
+
+function getArtistLayer(texture: Texture): TextureLayer | undefined {
+  return texture.layers.find((layer) => !isPluginLayer(layer));
+}
+
+function restoreArtistLayer(texture: Texture, selectedLayer: TextureLayer | null | undefined): void {
+  if (selectedLayer && texture.layers.includes(selectedLayer) && !isPluginLayer(selectedLayer)) {
+    selectedLayer.select();
+    return;
+  }
+  getArtistLayer(texture)?.select();
+}
+
+function moveGeneratedLayerToBottom(texture: Texture, layer: TextureLayer): void {
+  const index = texture.layers.indexOf(layer);
+  if (index >= 0 && index !== texture.layers.length - 1) {
+    texture.layers.splice(index, 1);
+    texture.layers.push(layer);
+  }
+}
+
+function getTextureCanvasSize(texture: Texture): [number, number] {
+  return [texture.canvas?.width || texture.width || 0, texture.canvas?.height || texture.height || 0];
+}
+
+function resizeLayerToTexture(texture: Texture, layer: TextureLayer): void {
+  const [width, height] = getTextureCanvasSize(texture);
+  if (width > 0 && height > 0 && (layer.canvas.width !== width || layer.canvas.height !== height)) {
+    layer.setSize(width, height);
+  }
+}
+
+function copyTextureCanvasToLayer(texture: Texture, layer: TextureLayer): void {
+  const width = texture.canvas?.width ?? 0;
+  const height = texture.canvas?.height ?? 0;
+  const context = texture.canvas?.getContext('2d');
+  if (!context || width <= 0 || height <= 0) return;
+
+  layer.setSize(width, height);
+  layer.ctx.putImageData(context.getImageData(0, 0, width, height), 0, 0);
+}
+
+export function getGeneratedLayer(texture: Texture): TextureLayer | undefined {
+  if (typeof TextureLayer === 'undefined' || !Array.isArray(texture.layers)) return undefined;
+  return texture.layers.find((layer) => layer.name === GENERATED_LAYER_NAME);
+}
+
+/** Gets or creates TexelSmith's generation layer below artist layers. */
+export function ensureGeneratedLayer(texture: Texture): TextureLayer | undefined {
+  if (typeof TextureLayer === 'undefined' || !Array.isArray(texture.layers)) return undefined;
+
+  const existing = getGeneratedLayer(texture);
+  if (existing) {
+    resizeLayerToTexture(texture, existing);
+    moveGeneratedLayerToBottom(texture, existing);
+    const selectedLayer = texture.selected_layer;
+    if (!texture.layers_enabled && typeof texture.activateLayers === 'function') {
+      texture.activateLayers(false);
+    }
+    restoreArtistLayer(texture, selectedLayer);
+    return existing;
+  }
+
+  const selectedLayer = texture.selected_layer;
+  if (!texture.layers_enabled) {
+    if (typeof texture.activateLayers !== 'function') return undefined;
+    texture.activateLayers(false);
+  }
+  if (!texture.layers_enabled) return undefined;
+
+  // Handles textures marked as layered before their layer list is populated.
+  if (texture.layers.length === 0) {
+    const original = new TextureLayer({}, texture);
+    copyTextureCanvasToLayer(texture, original);
+    texture.layers.push(original);
+  }
+
+  const [width, height] = getTextureCanvasSize(texture);
+  const generated = new TextureLayer({ name: GENERATED_LAYER_NAME }, texture);
+  if (width > 0 && height > 0) generated.setSize(width, height);
+  texture.layers.push(generated);
+
+  restoreArtistLayer(texture, selectedLayer);
+  return generated;
+}
+
+export function syncGeneratedLayerSize(texture: Texture): TextureLayer | undefined {
+  const layer = getGeneratedLayer(texture);
+  if (layer) resizeLayerToTexture(texture, layer);
+  return layer;
+}
+
+export function selectGeneratedLayer(texture: Texture): TextureLayer | undefined {
+  const generated = ensureGeneratedLayer(texture);
+  generated?.select();
+  return generated;
+}
+
+export function restoreTextureLayer(texture: Texture, layer: TextureLayer | null | undefined): void {
+  restoreArtistLayer(texture, layer);
+}

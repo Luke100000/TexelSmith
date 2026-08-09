@@ -1,0 +1,11 @@
+.idea/
+.serena/
+.vscode/*
+.DS_Store
+node_modules/
+dist/
+out-tsc/
+tmp/
+.pnp
+.pnp.js
+*.log

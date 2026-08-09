@@ -1,0 +1,27 @@
+{
+  "name": "texelsmith",
+  "version": "0.1.0",
+  "description": "A Blockbench plugin for quickly texturing cubes.",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "main": "dist/texel_smith.js",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "npm run check && node scripts/build.mjs",
+    "check": "tsc --noEmit",
+    "dev": "node scripts/dev.mjs",
+    "test": "npm run build && node tests/plugin-smoke.mjs",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "blockbench-types": "^5.1.0",
+    "esbuild": "^0.26.0",
+    "typescript": "^5.9.3",
+    "ws": "^8.21.0"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}
