@@ -1,35 +1,22 @@
-import type { Component as VueComponent, VueConstructor } from 'vue';
+import type {Component as VueComponent, VueConstructor} from 'vue';
 
-import {
-  getMaterialLibraryPath,
-  Material,
-  openMaterialLibrary,
-  scanMaterialLibrary,
-} from '../features/material';
-import { importMinecraftBlockTextures } from '../features/minecraft-import';
+import {getMaterialLibraryPath, Material, openMaterialLibrary, scanMaterialLibrary,} from '../features/material';
+import {importMinecraftBlockTextures} from '../features/minecraft-import';
 import {
   assignMaterialInstance,
   getMaterialInstance,
-  MaterialInstance,
-  registerMaterialInstanceProperty,
-  setMaterialInstance,
   type MaterialAxis,
+  MaterialInstance,
   type MaterialInstanceSetting,
   type MaterialTilingMode,
+  registerMaterialInstanceProperty,
+  setMaterialInstance,
 } from '../features/material-instance';
-import { paintCubesWithMaterial, refreshMaterialInstances } from '../features/materialize';
-import { refreshAutoUVs } from '../features/auto-uv';
-import {
-  getAOSettings,
-  saveAOSettings,
-  type AOSettings,
-} from '../features/ao-settings';
-import {
-  getLightingSettings,
-  saveLightingSettings,
-  type LightingSettings,
-} from '../features/lighting-settings';
-import { loadPluginState, savePluginState } from '../features/plugin-state';
+import {paintCubesWithMaterial, refreshMaterialInstances} from '../features/materialize';
+import {refreshAutoUVs} from '../features/auto-uv';
+import {type AOSettings, getAOSettings, saveAOSettings,} from '../features/ao-settings';
+import {getLightingSettings, type LightingSettings, saveLightingSettings,} from '../features/lighting-settings';
+import {loadPluginState, savePluginState} from '../features/plugin-state';
 
 const EDIT_MODE_ID = 'edit';
 
@@ -39,78 +26,97 @@ const MATERIAL_SETTINGS_PANEL_ID = 'texelsmith_material_settings';
 const GLOBAL_SETTINGS_PANEL_ID = 'texelsmith_global_settings';
 
 interface MaterialState {
-  materials: Material[];
-  selected: string;
-  selectionCount: number;
-  isPainting: boolean;
-  isImportingMinecraftTextures: boolean;
-  materialRevision: number;
+    materials: Material[];
+    selected: string;
+    selectionCount: number;
+    isPainting: boolean;
+    isImportingMinecraftTextures: boolean;
+    materialRevision: number;
 }
 
 interface StoredMaterialState {
-  selected?: unknown;
+    selected?: unknown;
 }
 
 interface MaterialLibraryViewModel {
-  state: MaterialState;
-  query: string;
-  libraryPath: string;
-  currentFolder: string;
-  columns: number;
-  tileSize: number;
-  $refs: { materialList?: HTMLElement };
-  filteredMaterials: Material[];
-  folders: MaterialLibraryFolder[];
-  isSearching: boolean;
-  openLibrary(): void;
-  importMinecraftTextures(): Promise<void>;
-  reloadLibrary(): void;
-  selectMaterial(material: Material): void;
-  openFolder(folderPath: string): void;
-  openParentFolder(): void;
-  updateGrid(element?: HTMLElement): void;
+    state: MaterialState;
+    query: string;
+    libraryPath: string;
+    currentFolder: string;
+    columns: number;
+    tileSize: number;
+    $refs: { materialList?: HTMLElement };
+    filteredMaterials: Material[];
+    folders: MaterialLibraryFolder[];
+    isSearching: boolean;
+
+    openLibrary(): void;
+
+    importMinecraftTextures(): Promise<void>;
+
+    reloadLibrary(): void;
+
+    selectMaterial(material: Material): void;
+
+    openFolder(folderPath: string): void;
+
+    openParentFolder(): void;
+
+    updateGrid(element?: HTMLElement): void;
 }
 
 interface MaterialLibraryFolder {
-  name: string;
-  path: string;
+    name: string;
+    path: string;
 }
 
 interface MaterialSettingsViewModel {
-  state: MaterialState;
-  copiedMaterial: MaterialInstance | undefined;
-  selectedMaterial: Material | undefined;
-  selectedInstance: MaterialInstance | undefined;
-  selectedInstanceMaterial: Material | undefined;
-  copyMaterial(): void;
-  pasteMaterial(): Promise<void>;
-  paintSelectedCubes(): Promise<void>;
-  setBooleanSetting(setting: MaterialInstanceSetting, value: boolean): void;
-  setNumberSetting(setting: MaterialInstanceSetting, value: string | number): void;
-  setAxis(value: string): void;
-  setTilingMode(value: string): void;
-  removeMaterial(): void;
+    state: MaterialState;
+    copiedMaterial: MaterialInstance | undefined;
+    selectedMaterial: Material | undefined;
+    selectedInstance: MaterialInstance | undefined;
+    selectedInstanceMaterial: Material | undefined;
+
+    copyMaterial(): void;
+
+    pasteMaterial(): Promise<void>;
+
+    paintSelectedCubes(): Promise<void>;
+
+    setBooleanSetting(setting: MaterialInstanceSetting, value: boolean): void;
+
+    setNumberSetting(setting: MaterialInstanceSetting, value: string | number): void;
+
+    setAxis(value: string): void;
+
+    setTilingMode(value: string): void;
+
+    removeMaterial(): void;
 }
 
 interface GlobalSettingsViewModel {
-  settings: AOSettings;
-  lighting: LightingSettings;
-  setRayCount(value: string | number): void;
-  setExponent(value: string | number): void;
-  setStrength(value: string | number): void;
-  setBevelLight(axis: string, value: string | number): void;
+    settings: AOSettings;
+    lighting: LightingSettings;
+
+    setRayCount(value: string | number): void;
+
+    setExponent(value: string | number): void;
+
+    setStrength(value: string | number): void;
+
+    setBevelLight(axis: string, value: string | number): void;
 }
 
 interface Disposable {
-  delete(): void;
+    delete(): void;
 }
 
 interface MaterialSettingsPanel {
-  isVisible?(): boolean;
+    isVisible?(): boolean;
 }
 
 interface HighlightableCubePreviewController {
-  updateHighlight?: (element: Cube, hoverCube?: Cube | null, forceOff?: boolean) => void;
+    updateHighlight?: (element: Cube, hoverCube?: Cube | null, forceOff?: boolean) => void;
 }
 
 const MATERIALIZE_STYLES = `
@@ -457,280 +463,280 @@ const MATERIALIZE_STYLES = `
 `;
 
 function createMaterialState(): MaterialState {
-  const stored = loadPluginState<StoredMaterialState>(MATERIAL_STATE_KEY);
-  const materials = scanMaterialLibrary();
-  const storedSelection = typeof stored?.selected === 'string' ? stored.selected : undefined;
-  const selected = storedSelection && materials.some((material) => material.id === storedSelection)
-    ? storedSelection
-    : (materials[0]?.id ?? '');
+    const stored = loadPluginState<StoredMaterialState>(MATERIAL_STATE_KEY);
+    const materials = scanMaterialLibrary();
+    const storedSelection = typeof stored?.selected === 'string' ? stored.selected : undefined;
+    const selected = storedSelection && materials.some((material) => material.id === storedSelection)
+        ? storedSelection
+        : (materials[0]?.id ?? '');
 
-  return {
-    materials,
-    selected,
-    selectionCount: typeof Cube === 'undefined' ? 0 : Cube.selected.length,
-    isPainting: false,
-    isImportingMinecraftTextures: false,
-    materialRevision: 0,
-  };
+    return {
+        materials,
+        selected,
+        selectionCount: typeof Cube === 'undefined' ? 0 : Cube.selected.length,
+        isPainting: false,
+        isImportingMinecraftTextures: false,
+        materialRevision: 0,
+    };
 }
 
 function saveMaterialState(state: MaterialState): void {
-  savePluginState(MATERIAL_STATE_KEY, {
-    selected: state.selected,
-  });
+    savePluginState(MATERIAL_STATE_KEY, {
+        selected: state.selected,
+    });
 }
 
 function getSelectedMaterial(state: MaterialState): Material | undefined {
-  return state.materials.find((material) => material.id === state.selected);
+    return state.materials.find((material) => material.id === state.selected);
 }
 
 function getSelectedCubes(): Cube[] {
-  return typeof Cube === 'undefined' ? [] : [...Cube.selected];
+    return typeof Cube === 'undefined' ? [] : [...Cube.selected];
 }
 
 function getModelCubes(): Cube[] {
-  if (typeof Cube === 'undefined') return [];
-  const allCubes = (Cube as unknown as { all?: Cube[] }).all;
-  return allCubes && allCubes.length > 0 ? [...allCubes] : getSelectedCubes();
+    if (typeof Cube === 'undefined') return [];
+    const allCubes = (Cube as unknown as { all?: Cube[] }).all;
+    return allCubes && allCubes.length > 0 ? [...allCubes] : getSelectedCubes();
 }
 
 function assignSelectedMaterial(state: MaterialState, material: Material): void {
-  getSelectedCubes().forEach((cube) => assignMaterialInstance(cube, material.id));
-  state.materialRevision += 1;
+    getSelectedCubes().forEach((cube) => assignMaterialInstance(cube, material.id));
+    state.materialRevision += 1;
 }
 
 function updateSelectedMaterialSetting(
-  state: MaterialState,
-  setting: MaterialInstanceSetting,
-  value: boolean | number | MaterialAxis | MaterialTilingMode,
+    state: MaterialState,
+    setting: MaterialInstanceSetting,
+    value: boolean | number | MaterialAxis | MaterialTilingMode,
 ): boolean {
-  let updated = false;
-  getSelectedCubes().forEach((cube) => {
-    const instance = getMaterialInstance(cube);
-    if (!instance) return;
+    let updated = false;
+    getSelectedCubes().forEach((cube) => {
+        const instance = getMaterialInstance(cube);
+        if (!instance) return;
 
-    if (setting === 'axis') {
-      instance.axis = value as MaterialAxis;
-    } else {
-      const mutableInstance = instance as unknown as Record<
-        MaterialInstanceSetting,
-        boolean | number | MaterialAxis | MaterialTilingMode
-      >;
-      mutableInstance[setting] = value;
-    }
-    setMaterialInstance(cube, instance);
-    updated = true;
-  });
+        if (setting === 'axis') {
+            instance.axis = value as MaterialAxis;
+        } else {
+            const mutableInstance = instance as unknown as Record<
+                MaterialInstanceSetting,
+                boolean | number | MaterialAxis | MaterialTilingMode
+            >;
+            mutableInstance[setting] = value;
+        }
+        setMaterialInstance(cube, instance);
+        updated = true;
+    });
 
-  if (updated) state.materialRevision += 1;
-  return updated;
+    if (updated) state.materialRevision += 1;
+    return updated;
 }
 
 function getVueRuntime(): VueConstructor | undefined {
-  return (globalThis as typeof globalThis & { Vue?: VueConstructor }).Vue;
+    return (globalThis as typeof globalThis & { Vue?: VueConstructor }).Vue;
 }
 
 function isMaterialSettingsOpen(): boolean {
-  const panels = (globalThis as typeof globalThis & {
-    Panels?: Record<string, MaterialSettingsPanel>;
-  }).Panels;
-  return panels?.[MATERIAL_SETTINGS_PANEL_ID]?.isVisible?.() ?? false;
+    const panels = (globalThis as typeof globalThis & {
+        Panels?: Record<string, MaterialSettingsPanel>;
+    }).Panels;
+    return panels?.[MATERIAL_SETTINGS_PANEL_ID]?.isVisible?.() ?? false;
 }
 
 function suppressSelectionHighlightInMaterialSettings(): (() => void) | undefined {
-  if (typeof Cube === 'undefined') return undefined;
+    if (typeof Cube === 'undefined') return undefined;
 
-  const previewController = (Cube as unknown as {
-    preview_controller?: HighlightableCubePreviewController;
-  }).preview_controller;
-  const updateHighlight = previewController?.updateHighlight;
-  if (!previewController || !updateHighlight) return undefined;
+    const previewController = (Cube as unknown as {
+        preview_controller?: HighlightableCubePreviewController;
+    }).preview_controller;
+    const updateHighlight = previewController?.updateHighlight;
+    if (!previewController || !updateHighlight) return undefined;
 
-  const suppressingUpdateHighlight = (
-    element: Cube,
-    hoverCube?: Cube | null,
-    forceOff?: boolean,
-  ): void => {
-    updateHighlight.call(
-      previewController,
-      element,
-      hoverCube,
-      forceOff || (element.selected && isMaterialSettingsOpen()),
-    );
-  };
-  previewController.updateHighlight = suppressingUpdateHighlight;
+    const suppressingUpdateHighlight = (
+        element: Cube,
+        hoverCube?: Cube | null,
+        forceOff?: boolean,
+    ): void => {
+        updateHighlight.call(
+            previewController,
+            element,
+            hoverCube,
+            forceOff || (element.selected && isMaterialSettingsOpen()),
+        );
+    };
+    previewController.updateHighlight = suppressingUpdateHighlight;
 
-  return () => {
-    if (previewController.updateHighlight === suppressingUpdateHighlight) {
-      previewController.updateHighlight = updateHighlight;
-    }
-  };
+    return () => {
+        if (previewController.updateHighlight === suppressingUpdateHighlight) {
+            previewController.updateHighlight = updateHighlight;
+        }
+    };
 }
 
 function refreshSelectedCubeHighlights(): void {
-  if (typeof Cube === 'undefined') return;
+    if (typeof Cube === 'undefined') return;
 
-  Cube.selected.forEach((cube) => {
-    cube.preview_controller?.updateHighlight?.(cube, null);
-  });
+    Cube.selected.forEach((cube) => {
+        cube.preview_controller?.updateHighlight?.(cube, null);
+    });
 }
 
 function createReactiveState(): MaterialState {
-  const state = createMaterialState();
-  return getVueRuntime()?.observable(state) ?? state;
+    const state = createMaterialState();
+    return getVueRuntime()?.observable(state) ?? state;
 }
 
 function getMaterialFolders(
-  materials: readonly Material[],
-  parentFolder: string,
+    materials: readonly Material[],
+    parentFolder: string,
 ): MaterialLibraryFolder[] {
-  const prefix = parentFolder ? `${parentFolder}/` : '';
-  const folders = new Map<string, MaterialLibraryFolder>();
+    const prefix = parentFolder ? `${parentFolder}/` : '';
+    const folders = new Map<string, MaterialLibraryFolder>();
 
-  materials.forEach((material) => {
-    if (!material.folderPath.startsWith(prefix)) return;
+    materials.forEach((material) => {
+        if (!material.folderPath.startsWith(prefix)) return;
 
-    const remainingPath = material.folderPath.slice(prefix.length);
-    const name = remainingPath.split('/', 1)[0];
-    if (!name) return;
+        const remainingPath = material.folderPath.slice(prefix.length);
+        const name = remainingPath.split('/', 1)[0];
+        if (!name) return;
 
-    const path = parentFolder ? `${parentFolder}/${name}` : name;
-    folders.set(path, { name, path });
-  });
+        const path = parentFolder ? `${parentFolder}/${name}` : name;
+        folders.set(path, {name, path});
+    });
 
-  return [...folders.values()].sort((left, right) =>
-    left.name.localeCompare(right.name, undefined, { sensitivity: 'base' }),
-  );
+    return [...folders.values()].sort((left, right) =>
+        left.name.localeCompare(right.name, undefined, {sensitivity: 'base'}),
+    );
 }
 
 function hasMaterialFolder(materials: readonly Material[], folderPath: string): boolean {
-  return materials.some(
-    (material) => material.folderPath === folderPath || material.folderPath.startsWith(`${folderPath}/`),
-  );
+    return materials.some(
+        (material) => material.folderPath === folderPath || material.folderPath.startsWith(`${folderPath}/`),
+    );
 }
 
 function createMaterialLibraryComponent(
-  state: MaterialState,
-  requestAutoRefresh: () => void,
+    state: MaterialState,
+    requestAutoRefresh: () => void,
 ): VueComponent {
-  let resizeObserver: ResizeObserver | undefined;
+    let resizeObserver: ResizeObserver | undefined;
 
-  const component = {
-    data: () => ({
-      state,
-      query: '',
-      libraryPath: getMaterialLibraryPath() ?? 'Blockbench user data',
-      currentFolder: '',
-      columns: 3,
-      tileSize: 80,
-    }),
-    computed: {
-      isSearching(this: MaterialLibraryViewModel): boolean {
-        return this.query.trim().length > 0;
-      },
-      folders(this: MaterialLibraryViewModel): MaterialLibraryFolder[] {
-        return this.isSearching ? [] : getMaterialFolders(this.state.materials, this.currentFolder);
-      },
-      filteredMaterials(this: MaterialLibraryViewModel): Material[] {
-        const query = this.query.trim().toUpperCase();
-        if (query) {
-          return this.state.materials.filter((material) => material.name.toUpperCase().includes(query));
-        }
-        return this.state.materials.filter((material) => material.folderPath === this.currentFolder);
-      },
-    },
-    methods: {
-      openLibrary(this: MaterialLibraryViewModel): void {
-        if (openMaterialLibrary()) return;
-        if (typeof Blockbench !== 'undefined') {
-          Blockbench.showQuickMessage(
-            'Could not open the material library on this Blockbench installation.',
-            3_500,
-          );
-        }
-      },
-      async importMinecraftTextures(this: MaterialLibraryViewModel): Promise<void> {
-        if (this.state.isImportingMinecraftTextures) return;
+    const component = {
+        data: () => ({
+            state,
+            query: '',
+            libraryPath: getMaterialLibraryPath() ?? 'Blockbench user data',
+            currentFolder: '',
+            columns: 3,
+            tileSize: 80,
+        }),
+        computed: {
+            isSearching(this: MaterialLibraryViewModel): boolean {
+                return this.query.trim().length > 0;
+            },
+            folders(this: MaterialLibraryViewModel): MaterialLibraryFolder[] {
+                return this.isSearching ? [] : getMaterialFolders(this.state.materials, this.currentFolder);
+            },
+            filteredMaterials(this: MaterialLibraryViewModel): Material[] {
+                const query = this.query.trim().toUpperCase();
+                if (query) {
+                    return this.state.materials.filter((material) => material.name.toUpperCase().includes(query));
+                }
+                return this.state.materials.filter((material) => material.folderPath === this.currentFolder);
+            },
+        },
+        methods: {
+            openLibrary(this: MaterialLibraryViewModel): void {
+                if (openMaterialLibrary()) return;
+                if (typeof Blockbench !== 'undefined') {
+                    Blockbench.showQuickMessage(
+                        'Could not open the material library on this Blockbench installation.',
+                        3_500,
+                    );
+                }
+            },
+            async importMinecraftTextures(this: MaterialLibraryViewModel): Promise<void> {
+                if (this.state.isImportingMinecraftTextures) return;
 
-        this.state.isImportingMinecraftTextures = true;
-        try {
-          const result = await importMinecraftBlockTextures(getMaterialLibraryPath());
-          if (result.status === 'imported') {
-            this.reloadLibrary();
-            if (typeof Blockbench !== 'undefined') {
-              Blockbench.showQuickMessage(
-                `Imported ${result.imported} opaque 16×16 block texture${result.imported === 1 ? '' : 's'} from Minecraft ${result.version}.`,
-                3_500,
-              );
+                this.state.isImportingMinecraftTextures = true;
+                try {
+                    const result = await importMinecraftBlockTextures(getMaterialLibraryPath());
+                    if (result.status === 'imported') {
+                        this.reloadLibrary();
+                        if (typeof Blockbench !== 'undefined') {
+                            Blockbench.showQuickMessage(
+                                `Imported ${result.imported} opaque 16×16 block texture${result.imported === 1 ? '' : 's'} from Minecraft ${result.version}.`,
+                                3_500,
+                            );
+                        }
+                        return;
+                    }
+
+                    if (typeof Blockbench === 'undefined') return;
+                    const message = result.status === 'minecraft_not_found'
+                        ? 'No release Minecraft installation was found.'
+                        : result.status === 'library_not_found'
+                            ? 'Could not find the TexelSmith material library.'
+                            : result.status === 'unsupported'
+                                ? 'Minecraft texture import is available only in Blockbench desktop.'
+                                : `Could not import Minecraft textures: ${result.message}`;
+                    Blockbench.showQuickMessage(message, 3_500);
+                } finally {
+                    this.state.isImportingMinecraftTextures = false;
+                }
+            },
+            reloadLibrary(this: MaterialLibraryViewModel): void {
+                const materials = scanMaterialLibrary();
+                this.state.materials.splice(0, this.state.materials.length, ...materials);
+                if (!materials.some((material) => material.id === this.state.selected)) {
+                    this.state.selected = materials[0]?.id ?? '';
+                    saveMaterialState(this.state);
+                }
+                if (this.currentFolder && !hasMaterialFolder(materials, this.currentFolder)) {
+                    this.currentFolder = '';
+                }
+                this.state.materialRevision += 1;
+            },
+            selectMaterial(this: MaterialLibraryViewModel, material: Material): void {
+                state.selected = material.id;
+                assignSelectedMaterial(state, material);
+                saveMaterialState(state);
+                requestAutoRefresh();
+            },
+            openFolder(this: MaterialLibraryViewModel, folderPath: string): void {
+                this.currentFolder = folderPath;
+            },
+            openParentFolder(this: MaterialLibraryViewModel): void {
+                const separatorIndex = this.currentFolder.lastIndexOf('/');
+                this.currentFolder = separatorIndex >= 0 ? this.currentFolder.slice(0, separatorIndex) : '';
+            },
+            updateGrid(this: MaterialLibraryViewModel, element?: HTMLElement): void {
+                const list = element ?? this.$refs.materialList;
+                if (!list || list.clientWidth <= 0) return;
+
+                const targetWidth = 80;
+                const gap = 6;
+                const columns = Math.max(1, Math.ceil((list.clientWidth + gap) / (targetWidth + gap)));
+                const tileSize = Math.floor((list.clientWidth - gap * (columns - 1)) / columns);
+                this.columns = columns;
+                this.tileSize = Math.max(1, tileSize);
+            },
+        },
+        mounted(this: MaterialLibraryViewModel): void {
+            const list = this.$refs.materialList;
+            if (!list) return;
+
+            this.updateGrid(list);
+            if (typeof ResizeObserver !== 'undefined') {
+                resizeObserver = new ResizeObserver(() => this.updateGrid());
+                resizeObserver.observe(list);
             }
-            return;
-          }
-
-          if (typeof Blockbench === 'undefined') return;
-          const message = result.status === 'minecraft_not_found'
-            ? 'No release Minecraft installation was found.'
-            : result.status === 'library_not_found'
-              ? 'Could not find the TexelSmith material library.'
-              : result.status === 'unsupported'
-                ? 'Minecraft texture import is available only in Blockbench desktop.'
-                : `Could not import Minecraft textures: ${result.message}`;
-          Blockbench.showQuickMessage(message, 3_500);
-        } finally {
-          this.state.isImportingMinecraftTextures = false;
-        }
-      },
-      reloadLibrary(this: MaterialLibraryViewModel): void {
-        const materials = scanMaterialLibrary();
-        this.state.materials.splice(0, this.state.materials.length, ...materials);
-        if (!materials.some((material) => material.id === this.state.selected)) {
-          this.state.selected = materials[0]?.id ?? '';
-          saveMaterialState(this.state);
-        }
-        if (this.currentFolder && !hasMaterialFolder(materials, this.currentFolder)) {
-          this.currentFolder = '';
-        }
-        this.state.materialRevision += 1;
-      },
-      selectMaterial(this: MaterialLibraryViewModel, material: Material): void {
-        state.selected = material.id;
-        assignSelectedMaterial(state, material);
-        saveMaterialState(state);
-        requestAutoRefresh();
-      },
-      openFolder(this: MaterialLibraryViewModel, folderPath: string): void {
-        this.currentFolder = folderPath;
-      },
-      openParentFolder(this: MaterialLibraryViewModel): void {
-        const separatorIndex = this.currentFolder.lastIndexOf('/');
-        this.currentFolder = separatorIndex >= 0 ? this.currentFolder.slice(0, separatorIndex) : '';
-      },
-      updateGrid(this: MaterialLibraryViewModel, element?: HTMLElement): void {
-        const list = element ?? this.$refs.materialList;
-        if (!list || list.clientWidth <= 0) return;
-
-        const targetWidth = 80;
-        const gap = 6;
-        const columns = Math.max(1, Math.ceil((list.clientWidth + gap) / (targetWidth + gap)));
-        const tileSize = Math.floor((list.clientWidth - gap * (columns - 1)) / columns);
-        this.columns = columns;
-        this.tileSize = Math.max(1, tileSize);
-      },
-    },
-    mounted(this: MaterialLibraryViewModel): void {
-      const list = this.$refs.materialList;
-      if (!list) return;
-
-      this.updateGrid(list);
-      if (typeof ResizeObserver !== 'undefined') {
-        resizeObserver = new ResizeObserver(() => this.updateGrid());
-        resizeObserver.observe(list);
-      }
-    },
-    beforeDestroy(): void {
-      resizeObserver?.disconnect();
-      resizeObserver = undefined;
-    },
-    template: `
+        },
+        beforeDestroy(): void {
+            resizeObserver?.disconnect();
+            resizeObserver = undefined;
+        },
+        template: `
       <div class="texelsmith-material-panel">
         <div class="texelsmith-material-heading">Material Library</div>
         <div class="texelsmith-material-search">
@@ -825,173 +831,173 @@ function createMaterialLibraryComponent(
         </div>
       </div>
     `,
-  };
+    };
 
-  return component as VueComponent;
+    return component as VueComponent;
 }
 
 function createMaterialSettingsComponent(
-  state: MaterialState,
-  requestAutoRefresh: () => void,
-  requestAutoUVRefresh: () => void,
+    state: MaterialState,
+    requestAutoRefresh: () => void,
+    requestAutoUVRefresh: () => void,
 ): VueComponent {
-  const component = {
-    data: () => ({
-      state,
-      copiedMaterial: undefined as MaterialInstance | undefined,
-    }),
-    computed: {
-      selectedMaterial(this: MaterialSettingsViewModel): Material | undefined {
-        return getSelectedMaterial(this.state);
-      },
-      selectedInstance(this: MaterialSettingsViewModel): MaterialInstance | undefined {
-        this.state.materialRevision;
-        const [cube] = getSelectedCubes();
-        return cube ? getMaterialInstance(cube) : undefined;
-      },
-      selectedInstanceMaterial(this: MaterialSettingsViewModel): Material | undefined {
-        const instance = this.selectedInstance;
-        return instance
-          ? this.state.materials.find((material) => material.id === instance.material_id)
-          : undefined;
-      },
-    },
-    methods: {
-      copyMaterial(this: MaterialSettingsViewModel): void {
-        const [cube] = getSelectedCubes();
-        const instance = cube ? getMaterialInstance(cube) : undefined;
-        if (!instance) return;
+    const component = {
+        data: () => ({
+            state,
+            copiedMaterial: undefined as MaterialInstance | undefined,
+        }),
+        computed: {
+            selectedMaterial(this: MaterialSettingsViewModel): Material | undefined {
+                return getSelectedMaterial(this.state);
+            },
+            selectedInstance(this: MaterialSettingsViewModel): MaterialInstance | undefined {
+                this.state.materialRevision;
+                const [cube] = getSelectedCubes();
+                return cube ? getMaterialInstance(cube) : undefined;
+            },
+            selectedInstanceMaterial(this: MaterialSettingsViewModel): Material | undefined {
+                const instance = this.selectedInstance;
+                return instance
+                    ? this.state.materials.find((material) => material.id === instance.material_id)
+                    : undefined;
+            },
+        },
+        methods: {
+            copyMaterial(this: MaterialSettingsViewModel): void {
+                const [cube] = getSelectedCubes();
+                const instance = cube ? getMaterialInstance(cube) : undefined;
+                if (!instance) return;
 
-        this.copiedMaterial = new MaterialInstance(instance.material_id, instance.toJSON());
-        if (typeof Blockbench !== 'undefined') {
-          const material = this.state.materials.find((candidate) => candidate.id === instance.material_id);
-          Blockbench.showQuickMessage(
-            material ? `Copied ${material.name} material settings` : 'Copied material settings',
-            2_000,
-          );
-        }
-      },
-      async pasteMaterial(this: MaterialSettingsViewModel): Promise<void> {
-        const copiedMaterial = this.copiedMaterial;
-        const cubes = getSelectedCubes();
-        if (!copiedMaterial || cubes.length === 0 || this.state.isPainting) return;
+                this.copiedMaterial = new MaterialInstance(instance.material_id, instance.toJSON());
+                if (typeof Blockbench !== 'undefined') {
+                    const material = this.state.materials.find((candidate) => candidate.id === instance.material_id);
+                    Blockbench.showQuickMessage(
+                        material ? `Copied ${material.name} material settings` : 'Copied material settings',
+                        2_000,
+                    );
+                }
+            },
+            async pasteMaterial(this: MaterialSettingsViewModel): Promise<void> {
+                const copiedMaterial = this.copiedMaterial;
+                const cubes = getSelectedCubes();
+                if (!copiedMaterial || cubes.length === 0 || this.state.isPainting) return;
 
-        const material = this.state.materials.find(
-          (candidate) => candidate.id === copiedMaterial.material_id,
-        );
-        if (!material) {
-          if (typeof Blockbench !== 'undefined') {
-            Blockbench.showQuickMessage('The copied material is no longer in the library.', 3_500);
-          }
-          return;
-        }
+                const material = this.state.materials.find(
+                    (candidate) => candidate.id === copiedMaterial.material_id,
+                );
+                if (!material) {
+                    if (typeof Blockbench !== 'undefined') {
+                        Blockbench.showQuickMessage('The copied material is no longer in the library.', 3_500);
+                    }
+                    return;
+                }
 
-        this.state.isPainting = true;
-        try {
-          const materialData = copiedMaterial.toJSON();
-          cubes.forEach((cube) => {
-            setMaterialInstance(
-              cube,
-              new MaterialInstance(materialData.material_id, materialData),
-            );
-          });
-          this.state.materialRevision += 1;
-          const paintedCount = await paintCubesWithMaterial(cubes, material);
+                this.state.isPainting = true;
+                try {
+                    const materialData = copiedMaterial.toJSON();
+                    cubes.forEach((cube) => {
+                        setMaterialInstance(
+                            cube,
+                            new MaterialInstance(materialData.material_id, materialData),
+                        );
+                    });
+                    this.state.materialRevision += 1;
+                    const paintedCount = await paintCubesWithMaterial(cubes, material);
 
-          if (typeof Blockbench === 'undefined') return;
-          if (paintedCount > 0) {
-            Blockbench.showQuickMessage(
-              `Pasted ${material.name} material settings to ${paintedCount} cube${paintedCount === 1 ? '' : 's'}`,
-              2_000,
-            );
-          } else {
-            Blockbench.showQuickMessage('Selected cubes have no assigned texture.', 2_500);
-          }
-        } catch (error) {
-          if (typeof Blockbench !== 'undefined') {
-            Blockbench.showQuickMessage(
-              `Could not paste material ${material.name}: ${error instanceof Error ? error.message : error}`,
-              3_500,
-            );
-          }
-        } finally {
-          this.state.isPainting = false;
-        }
-      },
-      setBooleanSetting(
-        this: MaterialSettingsViewModel,
-        setting: MaterialInstanceSetting,
-        value: boolean,
-      ): void {
-        if (!updateSelectedMaterialSetting(this.state, setting, value)) return;
-        if (setting === 'auto_uv') {
-          requestAutoUVRefresh();
-        } else {
-          requestAutoRefresh();
-        }
-      },
-      setNumberSetting(
-        this: MaterialSettingsViewModel,
-        setting: MaterialInstanceSetting,
-        value: string | number,
-      ): void {
-        const numericValue = typeof value === 'number' ? value : Number(value);
-        if (!Number.isFinite(numericValue)) return;
-        if (!updateSelectedMaterialSetting(this.state, setting, numericValue)) return;
-        requestAutoRefresh();
-      },
-      setAxis(this: MaterialSettingsViewModel, value: string): void {
-        if (value !== 'x' && value !== 'y' && value !== 'z') return;
-        if (!updateSelectedMaterialSetting(this.state, 'axis', value)) return;
-        requestAutoRefresh();
-      },
-      setTilingMode(this: MaterialSettingsViewModel, value: string): void {
-        if (value !== 'smart' && value !== 'repeat') return;
-        if (!updateSelectedMaterialSetting(this.state, 'tiling_mode', value as MaterialTilingMode)) {
-          return;
-        }
-        requestAutoRefresh();
-      },
-      removeMaterial(this: MaterialSettingsViewModel): void {
-        const cubes = getSelectedCubes();
-        if (cubes.length === 0) return;
-        cubes.forEach((cube) => setMaterialInstance(cube, null));
-        this.state.materialRevision += 1;
-      },
-      async paintSelectedCubes(this: MaterialSettingsViewModel): Promise<void> {
-        const cubes = getSelectedCubes();
-        const material = this.selectedMaterial;
-        if (!material || cubes.length === 0 || this.state.isPainting) return;
+                    if (typeof Blockbench === 'undefined') return;
+                    if (paintedCount > 0) {
+                        Blockbench.showQuickMessage(
+                            `Pasted ${material.name} material settings to ${paintedCount} cube${paintedCount === 1 ? '' : 's'}`,
+                            2_000,
+                        );
+                    } else {
+                        Blockbench.showQuickMessage('Selected cubes have no assigned texture.', 2_500);
+                    }
+                } catch (error) {
+                    if (typeof Blockbench !== 'undefined') {
+                        Blockbench.showQuickMessage(
+                            `Could not paste material ${material.name}: ${error instanceof Error ? error.message : error}`,
+                            3_500,
+                        );
+                    }
+                } finally {
+                    this.state.isPainting = false;
+                }
+            },
+            setBooleanSetting(
+                this: MaterialSettingsViewModel,
+                setting: MaterialInstanceSetting,
+                value: boolean,
+            ): void {
+                if (!updateSelectedMaterialSetting(this.state, setting, value)) return;
+                if (setting === 'auto_uv') {
+                    requestAutoUVRefresh();
+                } else {
+                    requestAutoRefresh();
+                }
+            },
+            setNumberSetting(
+                this: MaterialSettingsViewModel,
+                setting: MaterialInstanceSetting,
+                value: string | number,
+            ): void {
+                const numericValue = typeof value === 'number' ? value : Number(value);
+                if (!Number.isFinite(numericValue)) return;
+                if (!updateSelectedMaterialSetting(this.state, setting, numericValue)) return;
+                requestAutoRefresh();
+            },
+            setAxis(this: MaterialSettingsViewModel, value: string): void {
+                if (value !== 'x' && value !== 'y' && value !== 'z') return;
+                if (!updateSelectedMaterialSetting(this.state, 'axis', value)) return;
+                requestAutoRefresh();
+            },
+            setTilingMode(this: MaterialSettingsViewModel, value: string): void {
+                if (value !== 'smart' && value !== 'repeat') return;
+                if (!updateSelectedMaterialSetting(this.state, 'tiling_mode', value as MaterialTilingMode)) {
+                    return;
+                }
+                requestAutoRefresh();
+            },
+            removeMaterial(this: MaterialSettingsViewModel): void {
+                const cubes = getSelectedCubes();
+                if (cubes.length === 0) return;
+                cubes.forEach((cube) => setMaterialInstance(cube, null));
+                this.state.materialRevision += 1;
+            },
+            async paintSelectedCubes(this: MaterialSettingsViewModel): Promise<void> {
+                const cubes = getSelectedCubes();
+                const material = this.selectedMaterial;
+                if (!material || cubes.length === 0 || this.state.isPainting) return;
 
-        this.state.isPainting = true;
-        try {
-          cubes.forEach((cube) => assignMaterialInstance(cube, material.id));
-          this.state.materialRevision += 1;
-          const paintedCount = await paintCubesWithMaterial(cubes, material);
+                this.state.isPainting = true;
+                try {
+                    cubes.forEach((cube) => assignMaterialInstance(cube, material.id));
+                    this.state.materialRevision += 1;
+                    const paintedCount = await paintCubesWithMaterial(cubes, material);
 
-          if (typeof Blockbench === 'undefined') return;
+                    if (typeof Blockbench === 'undefined') return;
 
-          if (paintedCount > 0) {
-            Blockbench.showQuickMessage(
-              `Applied ${material.name} to ${paintedCount} cube${paintedCount === 1 ? '' : 's'}`,
-              2_000,
-            );
-          } else {
-            Blockbench.showQuickMessage('Selected cubes have no assigned texture.', 2_500);
-          }
-        } catch (error) {
-          if (typeof Blockbench !== 'undefined') {
-            Blockbench.showQuickMessage(
-              `Could not load material ${material.name}: ${error instanceof Error ? error.message : error}`,
-              3_500,
-            );
-          }
-        } finally {
-          this.state.isPainting = false;
-        }
-      },
-    },
-    template: `
+                    if (paintedCount > 0) {
+                        Blockbench.showQuickMessage(
+                            `Applied ${material.name} to ${paintedCount} cube${paintedCount === 1 ? '' : 's'}`,
+                            2_000,
+                        );
+                    } else {
+                        Blockbench.showQuickMessage('Selected cubes have no assigned texture.', 2_500);
+                    }
+                } catch (error) {
+                    if (typeof Blockbench !== 'undefined') {
+                        Blockbench.showQuickMessage(
+                            `Could not load material ${material.name}: ${error instanceof Error ? error.message : error}`,
+                            3_500,
+                        );
+                    }
+                } finally {
+                    this.state.isPainting = false;
+                }
+            },
+        },
+        template: `
       <div class="texelsmith-material-panel texelsmith-material-settings-panel">
         <div class="texelsmith-material-heading">Material Settings</div>
         <div class="texelsmith-material-preview">
@@ -1283,59 +1289,59 @@ function createMaterialSettingsComponent(
         </div>
       </div>
     `,
-  };
+    };
 
-  return component as VueComponent;
+    return component as VueComponent;
 }
 
 function createGlobalSettingsComponent(
-  settings: AOSettings,
-  lighting: LightingSettings,
-  requestAutoRefresh: () => void,
+    settings: AOSettings,
+    lighting: LightingSettings,
+    requestAutoRefresh: () => void,
 ): VueComponent {
-  const component = {
-    data: () => ({ settings, lighting }),
-    methods: {
-      setRayCount(this: GlobalSettingsViewModel, value: string | number): void {
-        const numericValue = typeof value === 'number' ? value : Number(value);
-        if (!Number.isFinite(numericValue)) return;
-        this.settings.rayCount = Math.round(numericValue);
-        saveAOSettings(this.settings);
-        requestAutoRefresh();
-      },
-      setExponent(this: GlobalSettingsViewModel, value: string | number): void {
-        const numericValue = typeof value === 'number' ? value : Number(value);
-        if (!Number.isFinite(numericValue)) return;
-        this.settings.exponent = numericValue;
-        saveAOSettings(this.settings);
-        requestAutoRefresh();
-      },
-      setStrength(this: GlobalSettingsViewModel, value: string | number): void {
-        const numericValue = typeof value === 'number' ? value : Number(value);
-        if (!Number.isFinite(numericValue)) return;
-        this.settings.strength = numericValue;
-        saveAOSettings(this.settings);
-        requestAutoRefresh();
-      },
-      setBevelLight(
-        this: GlobalSettingsViewModel,
-        axis: string,
-        value: string | number,
-      ): void {
-        const numericValue = typeof value === 'number' ? value : Number(value);
-        if (!Number.isFinite(numericValue)) return;
+    const component = {
+        data: () => ({settings, lighting}),
+        methods: {
+            setRayCount(this: GlobalSettingsViewModel, value: string | number): void {
+                const numericValue = typeof value === 'number' ? value : Number(value);
+                if (!Number.isFinite(numericValue)) return;
+                this.settings.rayCount = Math.round(numericValue);
+                saveAOSettings(this.settings);
+                requestAutoRefresh();
+            },
+            setExponent(this: GlobalSettingsViewModel, value: string | number): void {
+                const numericValue = typeof value === 'number' ? value : Number(value);
+                if (!Number.isFinite(numericValue)) return;
+                this.settings.exponent = numericValue;
+                saveAOSettings(this.settings);
+                requestAutoRefresh();
+            },
+            setStrength(this: GlobalSettingsViewModel, value: string | number): void {
+                const numericValue = typeof value === 'number' ? value : Number(value);
+                if (!Number.isFinite(numericValue)) return;
+                this.settings.strength = numericValue;
+                saveAOSettings(this.settings);
+                requestAutoRefresh();
+            },
+            setBevelLight(
+                this: GlobalSettingsViewModel,
+                axis: string,
+                value: string | number,
+            ): void {
+                const numericValue = typeof value === 'number' ? value : Number(value);
+                if (!Number.isFinite(numericValue)) return;
 
-        const clampedValue = Math.min(1, Math.max(-1, numericValue));
-        if (axis === 'x') this.lighting.bevelLightX = clampedValue;
-        else if (axis === 'y') this.lighting.bevelLightY = clampedValue;
-        else if (axis === 'z') this.lighting.bevelLightZ = clampedValue;
-        else return;
+                const clampedValue = Math.min(1, Math.max(-1, numericValue));
+                if (axis === 'x') this.lighting.bevelLightX = clampedValue;
+                else if (axis === 'y') this.lighting.bevelLightY = clampedValue;
+                else if (axis === 'z') this.lighting.bevelLightZ = clampedValue;
+                else return;
 
-        saveLightingSettings(this.lighting);
-        requestAutoRefresh();
-      },
-    },
-    template: `
+                saveLightingSettings(this.lighting);
+                requestAutoRefresh();
+            },
+        },
+        template: `
       <div class="texelsmith-material-panel texelsmith-material-settings-panel">
         <div class="texelsmith-material-heading">Global Settings</div>
         <div class="texelsmith-material-help">
@@ -1425,189 +1431,189 @@ function createGlobalSettingsComponent(
         </div>
       </div>
     `,
-  };
+    };
 
-  return component as VueComponent;
+    return component as VueComponent;
 }
 
 function registerMaterialPanels(
-  state: MaterialState,
-  requestAutoRefresh: () => void,
-  requestAutoUVRefresh: () => void,
+    state: MaterialState,
+    requestAutoRefresh: () => void,
+    requestAutoUVRefresh: () => void,
 ): Panel[] {
-  if (typeof Panel === 'undefined' || !getVueRuntime()) {
-    return [];
-  }
+    if (typeof Panel === 'undefined' || !getVueRuntime()) {
+        return [];
+    }
 
-  const libraryPanel = new Panel(MATERIAL_LIBRARY_PANEL_ID, {
-    name: 'Material Library',
-    icon: 'palette',
-    plugin: 'texel_smith',
-    growable: true,
-    condition: { modes: [EDIT_MODE_ID] },
-    display_condition: { modes: [EDIT_MODE_ID] },
-    default_position: {
-      slot: 'left_bar',
-      attached_to: 'uv',
-      attached_index: 1,
-      sidebar_index: 1,
-      height: 460,
-    },
-    component: createMaterialLibraryComponent(state, requestAutoRefresh),
-  });
+    const libraryPanel = new Panel(MATERIAL_LIBRARY_PANEL_ID, {
+        name: 'Material Library',
+        icon: 'palette',
+        plugin: 'texel_smith',
+        growable: true,
+        condition: {modes: [EDIT_MODE_ID]},
+        display_condition: {modes: [EDIT_MODE_ID]},
+        default_position: {
+            slot: 'left_bar',
+            attached_to: 'uv',
+            attached_index: 1,
+            sidebar_index: 1,
+            height: 460,
+        },
+        component: createMaterialLibraryComponent(state, requestAutoRefresh),
+    });
 
-  const settingsPanel = new Panel(MATERIAL_SETTINGS_PANEL_ID, {
-    name: 'Material Settings',
-    icon: 'tune',
-    plugin: 'texel_smith',
-    min_height: 360,
-    growable: true,
-    resizable: true,
-    condition: { modes: [EDIT_MODE_ID] },
-    display_condition: { modes: [EDIT_MODE_ID] },
-    default_position: {
-      slot: 'right_bar',
-      attached_to: 'transform',
-      attached_index: 2,
-      sidebar_index: 1,
-      height: 460,
-    },
-    component: createMaterialSettingsComponent(state, requestAutoRefresh, requestAutoUVRefresh),
-  });
+    const settingsPanel = new Panel(MATERIAL_SETTINGS_PANEL_ID, {
+        name: 'Material Settings',
+        icon: 'tune',
+        plugin: 'texel_smith',
+        min_height: 360,
+        growable: true,
+        resizable: true,
+        condition: {modes: [EDIT_MODE_ID]},
+        display_condition: {modes: [EDIT_MODE_ID]},
+        default_position: {
+            slot: 'right_bar',
+            attached_to: 'transform',
+            attached_index: 2,
+            sidebar_index: 1,
+            height: 460,
+        },
+        component: createMaterialSettingsComponent(state, requestAutoRefresh, requestAutoUVRefresh),
+    });
 
-  const globalSettingsPanel = new Panel(GLOBAL_SETTINGS_PANEL_ID, {
-    name: 'Global Settings',
-    icon: 'settings',
-    plugin: 'texel_smith',
-    min_height: 240,
-    growable: true,
-    resizable: true,
-    condition: { modes: [EDIT_MODE_ID] },
-    display_condition: { modes: [EDIT_MODE_ID] },
-    default_position: {
-      slot: 'right_bar',
-      attached_to: 'transform',
-      attached_index: 3,
-      sidebar_index: 2,
-      height: 300,
-    },
-    component: createGlobalSettingsComponent(
-      getAOSettings(),
-      getLightingSettings(),
-      requestAutoRefresh,
-    ),
-  });
+    const globalSettingsPanel = new Panel(GLOBAL_SETTINGS_PANEL_ID, {
+        name: 'Global Settings',
+        icon: 'settings',
+        plugin: 'texel_smith',
+        min_height: 240,
+        growable: true,
+        resizable: true,
+        condition: {modes: [EDIT_MODE_ID]},
+        display_condition: {modes: [EDIT_MODE_ID]},
+        default_position: {
+            slot: 'right_bar',
+            attached_to: 'transform',
+            attached_index: 3,
+            sidebar_index: 2,
+            height: 300,
+        },
+        component: createGlobalSettingsComponent(
+            getAOSettings(),
+            getLightingSettings(),
+            requestAutoRefresh,
+        ),
+    });
 
-  return [libraryPanel, settingsPanel, globalSettingsPanel];
+    return [libraryPanel, settingsPanel, globalSettingsPanel];
 }
 
 export function registerMaterializePanels(): () => void {
-  if (typeof Panel === 'undefined') {
-    return () => undefined;
-  }
+    if (typeof Panel === 'undefined') {
+        return () => undefined;
+    }
 
-  registerMaterialInstanceProperty();
-  const state = createReactiveState();
-  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-  let refreshInProgress = false;
-  let fullUVRefreshPending = false;
-  const requestRefresh = (fullUVRefresh: boolean): void => {
-    fullUVRefreshPending ||= fullUVRefresh;
-    if (refreshTimer !== undefined) clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => {
-      refreshTimer = undefined;
-      if (refreshInProgress || state.isPainting) {
-        requestRefresh(fullUVRefreshPending);
-        return;
-      }
+    registerMaterialInstanceProperty();
+    const state = createReactiveState();
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    let refreshInProgress = false;
+    let fullUVRefreshPending = false;
+    const requestRefresh = (fullUVRefresh: boolean): void => {
+        fullUVRefreshPending ||= fullUVRefresh;
+        if (refreshTimer !== undefined) clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(() => {
+            refreshTimer = undefined;
+            if (refreshInProgress || state.isPainting) {
+                requestRefresh(fullUVRefreshPending);
+                return;
+            }
 
-      const shouldRefreshUVs = fullUVRefreshPending;
-      fullUVRefreshPending = false;
-      const cubes = getModelCubes();
-      if (cubes.length === 0) return;
+            const shouldRefreshUVs = fullUVRefreshPending;
+            fullUVRefreshPending = false;
+            const cubes = getModelCubes();
+            if (cubes.length === 0) return;
 
-      refreshInProgress = true;
-      state.isPainting = true;
-      const refresh = shouldRefreshUVs
-        ? refreshAutoUVs(cubes, state.materials)
-        : refreshMaterialInstances(cubes, state.materials);
-      void refresh
-        .catch((error: unknown) => {
-          if (typeof Blockbench !== 'undefined') {
-            Blockbench.showQuickMessage(
-              `Could not refresh material: ${error instanceof Error ? error.message : error}`,
-              3_500,
-            );
-          }
-        })
-        .finally(() => {
-          refreshInProgress = false;
-          state.isPainting = false;
-        });
-    }, 0);
-  };
-  const requestAutoRefresh = (): void => requestRefresh(false);
-  const requestAutoUVRefresh = (): void => requestRefresh(true);
+            refreshInProgress = true;
+            state.isPainting = true;
+            const refresh = shouldRefreshUVs
+                ? refreshAutoUVs(cubes, state.materials)
+                : refreshMaterialInstances(cubes, state.materials);
+            void refresh
+                .catch((error: unknown) => {
+                    if (typeof Blockbench !== 'undefined') {
+                        Blockbench.showQuickMessage(
+                            `Could not refresh material: ${error instanceof Error ? error.message : error}`,
+                            3_500,
+                        );
+                    }
+                })
+                .finally(() => {
+                    refreshInProgress = false;
+                    state.isPainting = false;
+                });
+        }, 0);
+    };
+    const requestAutoRefresh = (): void => requestRefresh(false);
+    const requestAutoUVRefresh = (): void => requestRefresh(true);
 
-  const panels = registerMaterialPanels(state, requestAutoRefresh, requestAutoUVRefresh);
-  const disposeSelectionHighlightSuppression = suppressSelectionHighlightInMaterialSettings();
-  const materialSettingsPanel = panels.find((panel) => panel.id === MATERIAL_SETTINGS_PANEL_ID);
-  const refreshHighlightsAfterOpeningMaterialSettings = (): void => {
-    setTimeout(refreshSelectedCubeHighlights, 0);
-  };
-  materialSettingsPanel?.handle.addEventListener(
-    'mousedown',
-    refreshHighlightsAfterOpeningMaterialSettings,
-  );
-  let selectionListener: Disposable | undefined;
-  let editListener: Disposable | undefined;
-
-  if (
-    panels.length > 0 &&
-    typeof Cube !== 'undefined' &&
-    typeof Blockbench !== 'undefined' &&
-    typeof Blockbench.on === 'function'
-  ) {
-    selectionListener = Blockbench.on('update_selection', () => {
-      state.selectionCount = Cube.selected.length;
-      state.materialRevision += 1;
-    });
-    editListener = Blockbench.on('finish_edit', ({ aspects }) => {
-      if (aspects.uv_only && aspects.elements?.length && !aspects.textures?.length) {
-        aspects.elements.forEach((element) => {
-          const cube = element as Cube;
-          const instance = getMaterialInstance(cube);
-          if (!instance?.auto_uv) return;
-          instance.auto_uv = false;
-          setMaterialInstance(cube, instance);
-        });
-        state.materialRevision += 1;
-        requestAutoUVRefresh();
-        return;
-      }
-      if (aspects.textures?.length && !aspects.elements?.length) {
-        requestAutoUVRefresh();
-        return;
-      }
-      if (aspects.elements && !aspects.bitmap) requestAutoUVRefresh();
-    });
-  }
-
-  const styles =
-    typeof Blockbench !== 'undefined' && typeof Blockbench.addCSS === 'function'
-      ? Blockbench.addCSS(MATERIALIZE_STYLES)
-      : undefined;
-
-  return () => {
-    if (refreshTimer !== undefined) clearTimeout(refreshTimer);
-    editListener?.delete();
-    selectionListener?.delete();
-    materialSettingsPanel?.handle.removeEventListener(
-      'mousedown',
-      refreshHighlightsAfterOpeningMaterialSettings,
+    const panels = registerMaterialPanels(state, requestAutoRefresh, requestAutoUVRefresh);
+    const disposeSelectionHighlightSuppression = suppressSelectionHighlightInMaterialSettings();
+    const materialSettingsPanel = panels.find((panel) => panel.id === MATERIAL_SETTINGS_PANEL_ID);
+    const refreshHighlightsAfterOpeningMaterialSettings = (): void => {
+        setTimeout(refreshSelectedCubeHighlights, 0);
+    };
+    materialSettingsPanel?.handle.addEventListener(
+        'mousedown',
+        refreshHighlightsAfterOpeningMaterialSettings,
     );
-    disposeSelectionHighlightSuppression?.();
-    panels.forEach((panel) => panel.delete());
-    styles?.delete();
-  };
+    let selectionListener: Disposable | undefined;
+    let editListener: Disposable | undefined;
+
+    if (
+        panels.length > 0 &&
+        typeof Cube !== 'undefined' &&
+        typeof Blockbench !== 'undefined' &&
+        typeof Blockbench.on === 'function'
+    ) {
+        selectionListener = Blockbench.on('update_selection', () => {
+            state.selectionCount = Cube.selected.length;
+            state.materialRevision += 1;
+        });
+        editListener = Blockbench.on('finish_edit', ({aspects}) => {
+            if (aspects.uv_only && aspects.elements?.length && !aspects.textures?.length) {
+                aspects.elements.forEach((element) => {
+                    const cube = element as Cube;
+                    const instance = getMaterialInstance(cube);
+                    if (!instance?.auto_uv) return;
+                    instance.auto_uv = false;
+                    setMaterialInstance(cube, instance);
+                });
+                state.materialRevision += 1;
+                requestAutoUVRefresh();
+                return;
+            }
+            if (aspects.textures?.length && !aspects.elements?.length) {
+                requestAutoUVRefresh();
+                return;
+            }
+            if (aspects.elements && !aspects.bitmap) requestAutoUVRefresh();
+        });
+    }
+
+    const styles =
+        typeof Blockbench !== 'undefined' && typeof Blockbench.addCSS === 'function'
+            ? Blockbench.addCSS(MATERIALIZE_STYLES)
+            : undefined;
+
+    return () => {
+        if (refreshTimer !== undefined) clearTimeout(refreshTimer);
+        editListener?.delete();
+        selectionListener?.delete();
+        materialSettingsPanel?.handle.removeEventListener(
+            'mousedown',
+            refreshHighlightsAfterOpeningMaterialSettings,
+        );
+        disposeSelectionHighlightSuppression?.();
+        panels.forEach((panel) => panel.delete());
+        styles?.delete();
+    };
 }

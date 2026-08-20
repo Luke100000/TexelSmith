@@ -1,14 +1,14 @@
-import { getAOSettings, type AOSettings } from './ao-settings';
-import { getMaterialInstance } from './material-instance';
+import {type AOSettings, getAOSettings} from './ao-settings';
+import {getMaterialInstance} from './material-instance';
 import {
-  transformLocalDirection,
-  transformLocalPoint,
-  getCubeSpaceTransform,
-  getCubeWorldBounds,
-  type CubeSpaceTransform,
+    type CubeSpaceTransform,
+    getCubeSpaceTransform,
+    getCubeWorldBounds,
+    transformLocalDirection,
+    transformLocalPoint,
 } from './cube-space';
-import { getFaceUVTransform, mapFacePixelToLocalUV, type FaceUVTransform } from './face-uv';
-import { AO_LAYER_NAME, ensureGeneratedLayer, restoreTextureLayer } from './texture-layers';
+import {type FaceUVTransform, getFaceUVTransform, mapFacePixelToLocalUV} from './face-uv';
+import {AO_LAYER_NAME, ensureGeneratedLayer, restoreTextureLayer} from './texture-layers';
 
 export const AO_MAX_DISTANCE = 64;
 const AO_EPSILON = 0.001;
@@ -19,479 +19,479 @@ type Vec3 = readonly [number, number, number];
 type MutableVec3 = [number, number, number];
 
 export interface AOCuboid {
-  id: string;
-  min: Vec3;
-  max: Vec3;
-  transform: CubeSpaceTransform;
+    id: string;
+    min: Vec3;
+    max: Vec3;
+    transform: CubeSpaceTransform;
 }
 
 export interface AOFaceUV {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
 }
 
 export interface AOFace {
-  cuboidId: string;
-  direction: string;
-  uv: AOFaceUV;
-  uvTransform: FaceUVTransform;
-  cube: {
-    from: Vec3;
-    to: Vec3;
-  };
-  transform: CubeSpaceTransform;
+    cuboidId: string;
+    direction: string;
+    uv: AOFaceUV;
+    uvTransform: FaceUVTransform;
+    cube: {
+        from: Vec3;
+        to: Vec3;
+    };
+    transform: CubeSpaceTransform;
 }
 
 interface BVHNode {
-  min: MutableVec3;
-  max: MutableVec3;
-  cuboids: AOCuboid[] | null;
-  left: BVHNode | null;
-  right: BVHNode | null;
+    min: MutableVec3;
+    max: MutableVec3;
+    cuboids: AOCuboid[] | null;
+    left: BVHNode | null;
+    right: BVHNode | null;
 }
 
 const FACE_NORMALS: Record<string, Vec3> = {
-  north: [0, 0, -1],
-  south: [0, 0, 1],
-  east: [1, 0, 0],
-  west: [-1, 0, 0],
-  up: [0, 1, 0],
-  down: [0, -1, 0],
+    north: [0, 0, -1],
+    south: [0, 0, 1],
+    east: [1, 0, 0],
+    west: [-1, 0, 0],
+    up: [0, 1, 0],
+    down: [0, -1, 0],
 };
 
 const FACE_AXES: Record<string, [number, number]> = {
-  north: [0, 1],
-  south: [0, 1],
-  east: [2, 1],
-  west: [2, 1],
-  up: [0, 2],
-  down: [0, 2],
+    north: [0, 1],
+    south: [0, 1],
+    east: [2, 1],
+    west: [2, 1],
+    up: [0, 2],
+    down: [0, 2],
 };
 
 const FACE_PLANE: Record<string, [number, 0 | 1, 0 | 1, 0 | 1]> = {
-  north: [2, 0, 1, 1],
-  south: [2, 1, 1, 0],
-  east: [0, 1, 1, 1],
-  west: [0, 0, 1, 0],
-  up: [1, 1, 0, 0],
-  down: [1, 0, 1, 0],
+    north: [2, 0, 1, 1],
+    south: [2, 1, 1, 0],
+    east: [0, 1, 1, 1],
+    west: [0, 0, 1, 0],
+    up: [1, 1, 0, 0],
+    down: [1, 0, 1, 0],
 };
 
 function clamp01(value: number): number {
-  return Math.min(1, Math.max(0, value));
+    return Math.min(1, Math.max(0, value));
 }
 
 function hash01(x: number, y: number): number {
-  const value = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
-  return value - Math.floor(value);
+    const value = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+    return value - Math.floor(value);
 }
 
 function radicalInverseBase2(value: number): number {
-  let result = 0;
-  let bit = 0.5;
-  while (value > 0) {
-    if (value % 2 === 1) result += bit;
-    value = Math.floor(value / 2);
-    bit *= 0.5;
-  }
-  return result;
+    let result = 0;
+    let bit = 0.5;
+    while (value > 0) {
+        if (value % 2 === 1) result += bit;
+        value = Math.floor(value / 2);
+        bit *= 0.5;
+    }
+    return result;
 }
 
 function hammersley(index: number, count: number): [number, number] {
-  return [index / count, radicalInverseBase2(index)];
+    return [index / count, radicalInverseBase2(index)];
 }
 
 function makeOrthonormalBasis(normal: Vec3): [Vec3, Vec3] {
-  const reference: Vec3 = Math.abs(normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-  const crossU: MutableVec3 = [
-    reference[1] * normal[2] - reference[2] * normal[1],
-    reference[2] * normal[0] - reference[0] * normal[2],
-    reference[0] * normal[1] - reference[1] * normal[0],
-  ];
-  const lengthU = Math.hypot(crossU[0], crossU[1], crossU[2]) || 1;
-  const u: Vec3 = [crossU[0] / lengthU, crossU[1] / lengthU, crossU[2] / lengthU];
-  const v: Vec3 = [
-    normal[1] * u[2] - normal[2] * u[1],
-    normal[2] * u[0] - normal[0] * u[2],
-    normal[0] * u[1] - normal[1] * u[0],
-  ];
-  return [u, v];
+    const reference: Vec3 = Math.abs(normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const crossU: MutableVec3 = [
+        reference[1] * normal[2] - reference[2] * normal[1],
+        reference[2] * normal[0] - reference[0] * normal[2],
+        reference[0] * normal[1] - reference[1] * normal[0],
+    ];
+    const lengthU = Math.hypot(crossU[0], crossU[1], crossU[2]) || 1;
+    const u: Vec3 = [crossU[0] / lengthU, crossU[1] / lengthU, crossU[2] / lengthU];
+    const v: Vec3 = [
+        normal[1] * u[2] - normal[2] * u[1],
+        normal[2] * u[0] - normal[0] * u[2],
+        normal[0] * u[1] - normal[1] * u[0],
+    ];
+    return [u, v];
 }
 
 function expandBounds(node: BVHNode, cuboid: AOCuboid): void {
-  for (let axis = 0; axis < 3; axis++) {
-    node.min[axis] = Math.min(node.min[axis] ?? Infinity, cuboid.min[axis] ?? Infinity);
-    node.max[axis] = Math.max(node.max[axis] ?? -Infinity, cuboid.max[axis] ?? -Infinity);
-  }
+    for (let axis = 0; axis < 3; axis++) {
+        node.min[axis] = Math.min(node.min[axis] ?? Infinity, cuboid.min[axis] ?? Infinity);
+        node.max[axis] = Math.max(node.max[axis] ?? -Infinity, cuboid.max[axis] ?? -Infinity);
+    }
 }
 
 function buildBVH(cuboids: readonly AOCuboid[]): BVHNode {
-  const node: BVHNode = {
-    min: [Infinity, Infinity, Infinity],
-    max: [-Infinity, -Infinity, -Infinity],
-    cuboids: null,
-    left: null,
-    right: null,
-  };
-  cuboids.forEach((cuboid) => expandBounds(node, cuboid));
+    const node: BVHNode = {
+        min: [Infinity, Infinity, Infinity],
+        max: [-Infinity, -Infinity, -Infinity],
+        cuboids: null,
+        left: null,
+        right: null,
+    };
+    cuboids.forEach((cuboid) => expandBounds(node, cuboid));
 
-  if (cuboids.length <= AO_BVH_LEAF_SIZE) {
-    node.cuboids = [...cuboids];
+    if (cuboids.length <= AO_BVH_LEAF_SIZE) {
+        node.cuboids = [...cuboids];
+        return node;
+    }
+
+    let longestAxis = 0;
+    for (let axis = 1; axis < 3; axis++) {
+        const axisExtent = (node.max[axis] ?? 0) - (node.min[axis] ?? 0);
+        const currentExtent = (node.max[longestAxis] ?? 0) - (node.min[longestAxis] ?? 0);
+        if (axisExtent > currentExtent) longestAxis = axis;
+    }
+
+    const sorted = [...cuboids].sort((left, right) => {
+        const leftCenter = ((left.min[longestAxis] ?? 0) + (left.max[longestAxis] ?? 0)) / 2;
+        const rightCenter = ((right.min[longestAxis] ?? 0) + (right.max[longestAxis] ?? 0)) / 2;
+        return leftCenter - rightCenter;
+    });
+    const mid = Math.floor(sorted.length / 2);
+    node.left = buildBVH(sorted.slice(0, mid));
+    node.right = buildBVH(sorted.slice(mid));
     return node;
-  }
-
-  let longestAxis = 0;
-  for (let axis = 1; axis < 3; axis++) {
-    const axisExtent = (node.max[axis] ?? 0) - (node.min[axis] ?? 0);
-    const currentExtent = (node.max[longestAxis] ?? 0) - (node.min[longestAxis] ?? 0);
-    if (axisExtent > currentExtent) longestAxis = axis;
-  }
-
-  const sorted = [...cuboids].sort((left, right) => {
-    const leftCenter = ((left.min[longestAxis] ?? 0) + (left.max[longestAxis] ?? 0)) / 2;
-    const rightCenter = ((right.min[longestAxis] ?? 0) + (right.max[longestAxis] ?? 0)) / 2;
-    return leftCenter - rightCenter;
-  });
-  const mid = Math.floor(sorted.length / 2);
-  node.left = buildBVH(sorted.slice(0, mid));
-  node.right = buildBVH(sorted.slice(mid));
-  return node;
 }
 
 function rayHitsAABB(
-  origin: Vec3,
-  invDir: Vec3,
-  min: Vec3,
-  max: Vec3,
-  near: number,
-  far: number,
+    origin: Vec3,
+    invDir: Vec3,
+    min: Vec3,
+    max: Vec3,
+    near: number,
+    far: number,
 ): boolean {
-  for (let axis = 0; axis < 3; axis++) {
-    const inv = invDir[axis];
-    if (inv === undefined || !Number.isFinite(inv)) {
-      if ((origin[axis] ?? 0) < (min[axis] ?? 0) || (origin[axis] ?? 0) > (max[axis] ?? 0)) {
-        return false;
-      }
-      continue;
-    }
+    for (let axis = 0; axis < 3; axis++) {
+        const inv = invDir[axis];
+        if (inv === undefined || !Number.isFinite(inv)) {
+            if ((origin[axis] ?? 0) < (min[axis] ?? 0) || (origin[axis] ?? 0) > (max[axis] ?? 0)) {
+                return false;
+            }
+            continue;
+        }
 
-    let t0 = ((min[axis] ?? 0) - (origin[axis] ?? 0)) * inv;
-    let t1 = ((max[axis] ?? 0) - (origin[axis] ?? 0)) * inv;
-    if (t0 > t1) {
-      const swap = t0;
-      t0 = t1;
-      t1 = swap;
+        let t0 = ((min[axis] ?? 0) - (origin[axis] ?? 0)) * inv;
+        let t1 = ((max[axis] ?? 0) - (origin[axis] ?? 0)) * inv;
+        if (t0 > t1) {
+            const swap = t0;
+            t0 = t1;
+            t1 = swap;
+        }
+        if (t0 > near) near = t0;
+        if (t1 < far) far = t1;
+        if (far < near) return false;
     }
-    if (t0 > near) near = t0;
-    if (t1 < far) far = t1;
-    if (far < near) return false;
-  }
-  return true;
+    return true;
 }
 
 function rayHitsBVH(
-  node: BVHNode,
-  origin: Vec3,
-  direction: Vec3,
-  invDir: Vec3,
-  near: number,
-  far: number,
-  excludeId: string,
+    node: BVHNode,
+    origin: Vec3,
+    direction: Vec3,
+    invDir: Vec3,
+    near: number,
+    far: number,
+    excludeId: string,
 ): boolean {
-  if (!rayHitsAABB(origin, invDir, node.min, node.max, near, far)) return false;
+    if (!rayHitsAABB(origin, invDir, node.min, node.max, near, far)) return false;
 
-  if (node.cuboids) {
-    for (const cuboid of node.cuboids) {
-      if (cuboid.id === excludeId) continue;
-      if (rayHitsOBB(origin, direction, cuboid.transform, near, far)) return true;
+    if (node.cuboids) {
+        for (const cuboid of node.cuboids) {
+            if (cuboid.id === excludeId) continue;
+            if (rayHitsOBB(origin, direction, cuboid.transform, near, far)) return true;
+        }
+        return false;
     }
-    return false;
-  }
 
-  return (
-    (node.left !== null &&
-      rayHitsBVH(node.left, origin, direction, invDir, near, far, excludeId)) ||
-    (node.right !== null &&
-      rayHitsBVH(node.right, origin, direction, invDir, near, far, excludeId))
-  );
+    return (
+        (node.left !== null &&
+            rayHitsBVH(node.left, origin, direction, invDir, near, far, excludeId)) ||
+        (node.right !== null &&
+            rayHitsBVH(node.right, origin, direction, invDir, near, far, excludeId))
+    );
 }
 
 function rayHitsOBB(
-  origin: Vec3,
-  direction: Vec3,
-  transform: CubeSpaceTransform,
-  near: number,
-  far: number,
+    origin: Vec3,
+    direction: Vec3,
+    transform: CubeSpaceTransform,
+    near: number,
+    far: number,
 ): boolean {
-  const offset: Vec3 = [
-    origin[0] - transform.center[0],
-    origin[1] - transform.center[1],
-    origin[2] - transform.center[2],
-  ];
+    const offset: Vec3 = [
+        origin[0] - transform.center[0],
+        origin[1] - transform.center[1],
+        origin[2] - transform.center[2],
+    ];
 
-  for (let axis = 0; axis < 3; axis++) {
-    const basis = transform.axes[axis]!;
-    const localOrigin = offset[0] * basis[0] + offset[1] * basis[1] + offset[2] * basis[2];
-    const localDirection =
-      direction[0] * basis[0] + direction[1] * basis[1] + direction[2] * basis[2];
-    const extent = transform.halfExtents[axis] ?? 0;
+    for (let axis = 0; axis < 3; axis++) {
+        const basis = transform.axes[axis]!;
+        const localOrigin = offset[0] * basis[0] + offset[1] * basis[1] + offset[2] * basis[2];
+        const localDirection =
+            direction[0] * basis[0] + direction[1] * basis[1] + direction[2] * basis[2];
+        const extent = transform.halfExtents[axis] ?? 0;
 
-    if (Math.abs(localDirection) < AO_EPSILON) {
-      if (Math.abs(localOrigin) > extent) return false;
-      continue;
+        if (Math.abs(localDirection) < AO_EPSILON) {
+            if (Math.abs(localOrigin) > extent) return false;
+            continue;
+        }
+
+        let t0 = (-extent - localOrigin) / localDirection;
+        let t1 = (extent - localOrigin) / localDirection;
+        if (t0 > t1) {
+            const swap = t0;
+            t0 = t1;
+            t1 = swap;
+        }
+        if (t0 > near) near = t0;
+        if (t1 < far) far = t1;
+        if (far < near) return false;
     }
-
-    let t0 = (-extent - localOrigin) / localDirection;
-    let t1 = (extent - localOrigin) / localDirection;
-    if (t0 > t1) {
-      const swap = t0;
-      t0 = t1;
-      t1 = swap;
-    }
-    if (t0 > near) near = t0;
-    if (t1 < far) far = t1;
-    if (far < near) return false;
-  }
-  return true;
+    return true;
 }
 
 function getFacePoint(face: AOFace, localX: number, localY: number): Vec3 {
-  const { from, to } = face.cube;
-  const size: Vec3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-  const [uAxis, vAxis] = FACE_AXES[face.direction] ?? [0, 1];
-  const [planeAxis, planeEnd, vFlip, uFlip] = FACE_PLANE[face.direction] ?? [2, 0, 0, 0];
-  const [u, v] = mapFacePixelToLocalUV(
-    localX,
-    localY,
-    face.uv.width,
-    face.uv.height,
-    face.uvTransform,
-    true,
-  );
-  const point: MutableVec3 = [0, 0, 0];
-  point[uAxis] =
-    uFlip === 1
-      ? (to[uAxis] ?? 0) - u * (size[uAxis] ?? 0)
-      : (from[uAxis] ?? 0) + u * (size[uAxis] ?? 0);
-  point[vAxis] =
-    vFlip === 1
-      ? (to[vAxis] ?? 0) - v * (size[vAxis] ?? 0)
-      : (from[vAxis] ?? 0) + v * (size[vAxis] ?? 0);
-  point[planeAxis] = planeEnd === 0 ? (from[planeAxis] ?? 0) : (to[planeAxis] ?? 0);
-  return transformLocalPoint(face.transform, point);
+    const {from, to} = face.cube;
+    const size: Vec3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    const [uAxis, vAxis] = FACE_AXES[face.direction] ?? [0, 1];
+    const [planeAxis, planeEnd, vFlip, uFlip] = FACE_PLANE[face.direction] ?? [2, 0, 0, 0];
+    const [u, v] = mapFacePixelToLocalUV(
+        localX,
+        localY,
+        face.uv.width,
+        face.uv.height,
+        face.uvTransform,
+        true,
+    );
+    const point: MutableVec3 = [0, 0, 0];
+    point[uAxis] =
+        uFlip === 1
+            ? (to[uAxis] ?? 0) - u * (size[uAxis] ?? 0)
+            : (from[uAxis] ?? 0) + u * (size[uAxis] ?? 0);
+    point[vAxis] =
+        vFlip === 1
+            ? (to[vAxis] ?? 0) - v * (size[vAxis] ?? 0)
+            : (from[vAxis] ?? 0) + v * (size[vAxis] ?? 0);
+    point[planeAxis] = planeEnd === 0 ? (from[planeAxis] ?? 0) : (to[planeAxis] ?? 0);
+    return transformLocalPoint(face.transform, point);
 }
 
 function computeAO(
-  bvh: BVHNode,
-  point: Vec3,
-  normal: Vec3,
-  basis: [Vec3, Vec3],
-  excludeId: string,
-  rotation: number,
-  rayCount: number,
+    bvh: BVHNode,
+    point: Vec3,
+    normal: Vec3,
+    basis: [Vec3, Vec3],
+    excludeId: string,
+    rotation: number,
+    rayCount: number,
 ): number {
-  let visible = 0;
-  const [basisU, basisV] = basis;
-  const originPhase = (rotation / (2 * Math.PI) + 0.5) % 1;
-  for (let i = 0; i < rayCount; i++) {
-    const [u0, u1] = hammersley(i, rayCount);
-    const originU = ((u0 + originPhase) % 1 - 0.5) * AO_RAY_ORIGIN_RADIUS * 2;
-    const originV = ((u1 + originPhase * 0.61803398875) % 1 - 0.5) * AO_RAY_ORIGIN_RADIUS * 2;
-    const origin: Vec3 = [
-      point[0] + basisU[0] * originU + basisV[0] * originV + normal[0] * AO_EPSILON,
-      point[1] + basisU[1] * originU + basisV[1] * originV + normal[1] * AO_EPSILON,
-      point[2] + basisU[2] * originU + basisV[2] * originV + normal[2] * AO_EPSILON,
-    ];
-    const phi = 2 * Math.PI * u0 + rotation;
-    const radius = Math.sqrt(u1);
-    const height = Math.sqrt(Math.max(0, 1 - u1));
-    const horizontalX = radius * Math.cos(phi);
-    const horizontalY = radius * Math.sin(phi);
-    const direction: Vec3 = [
-      basisU[0] * horizontalX + basisV[0] * horizontalY + normal[0] * height,
-      basisU[1] * horizontalX + basisV[1] * horizontalY + normal[1] * height,
-      basisU[2] * horizontalX + basisV[2] * horizontalY + normal[2] * height,
-    ];
-    const invDir: Vec3 = [1 / direction[0], 1 / direction[1], 1 / direction[2]];
+    let visible = 0;
+    const [basisU, basisV] = basis;
+    const originPhase = (rotation / (2 * Math.PI) + 0.5) % 1;
+    for (let i = 0; i < rayCount; i++) {
+        const [u0, u1] = hammersley(i, rayCount);
+        const originU = ((u0 + originPhase) % 1 - 0.5) * AO_RAY_ORIGIN_RADIUS * 2;
+        const originV = ((u1 + originPhase * 0.61803398875) % 1 - 0.5) * AO_RAY_ORIGIN_RADIUS * 2;
+        const origin: Vec3 = [
+            point[0] + basisU[0] * originU + basisV[0] * originV + normal[0] * AO_EPSILON,
+            point[1] + basisU[1] * originU + basisV[1] * originV + normal[1] * AO_EPSILON,
+            point[2] + basisU[2] * originU + basisV[2] * originV + normal[2] * AO_EPSILON,
+        ];
+        const phi = 2 * Math.PI * u0 + rotation;
+        const radius = Math.sqrt(u1);
+        const height = Math.sqrt(Math.max(0, 1 - u1));
+        const horizontalX = radius * Math.cos(phi);
+        const horizontalY = radius * Math.sin(phi);
+        const direction: Vec3 = [
+            basisU[0] * horizontalX + basisV[0] * horizontalY + normal[0] * height,
+            basisU[1] * horizontalX + basisV[1] * horizontalY + normal[1] * height,
+            basisU[2] * horizontalX + basisV[2] * horizontalY + normal[2] * height,
+        ];
+        const invDir: Vec3 = [1 / direction[0], 1 / direction[1], 1 / direction[2]];
 
-    if (
-      !rayHitsBVH(
-        bvh,
-        origin,
-        direction,
-        invDir,
-        AO_EPSILON,
-        AO_MAX_DISTANCE,
-        excludeId,
-      )
-    ) {
-      visible += 1;
+        if (
+            !rayHitsBVH(
+                bvh,
+                origin,
+                direction,
+                invDir,
+                AO_EPSILON,
+                AO_MAX_DISTANCE,
+                excludeId,
+            )
+        ) {
+            visible += 1;
+        }
     }
-  }
-  return visible / rayCount;
+    return visible / rayCount;
 }
 
 function paintFaceAO(
-  context: CanvasRenderingContext2D,
-  face: AOFace,
-  bvh: BVHNode,
-  textureWidth: number,
-  textureHeight: number,
-  settings: AOSettings,
+    context: CanvasRenderingContext2D,
+    face: AOFace,
+    bvh: BVHNode,
+    textureWidth: number,
+    textureHeight: number,
+    settings: AOSettings,
 ): void {
-  const localNormal = FACE_NORMALS[face.direction];
-  if (!localNormal) return;
-  const normal = transformLocalDirection(face.transform, localNormal);
-  const basis = makeOrthonormalBasis(normal);
+    const localNormal = FACE_NORMALS[face.direction];
+    if (!localNormal) return;
+    const normal = transformLocalDirection(face.transform, localNormal);
+    const basis = makeOrthonormalBasis(normal);
 
-  const x = Math.max(0, face.uv.x);
-  const y = Math.max(0, face.uv.y);
-  const right = Math.min(textureWidth, face.uv.x + face.uv.width);
-  const bottom = Math.min(textureHeight, face.uv.y + face.uv.height);
-  const width = right - x;
-  const height = bottom - y;
-  if (width <= 0 || height <= 0) return;
+    const x = Math.max(0, face.uv.x);
+    const y = Math.max(0, face.uv.y);
+    const right = Math.min(textureWidth, face.uv.x + face.uv.width);
+    const bottom = Math.min(textureHeight, face.uv.y + face.uv.height);
+    const width = right - x;
+    const height = bottom - y;
+    if (width <= 0 || height <= 0) return;
 
-  const image = context.createImageData(width, height);
-  for (let localY = 0; localY < height; localY++) {
-    for (let localX = 0; localX < width; localX++) {
-      const faceX = x + localX - face.uv.x;
-      const faceY = y + localY - face.uv.y;
-      const point = getFacePoint(face, faceX, faceY);
-      const rotation = 2 * Math.PI * hash01(x + localX, y + localY);
-      const ao = computeAO(
-        bvh,
-        point,
-        normal,
-        basis,
-        face.cuboidId,
-        rotation,
-        settings.rayCount,
-      );
-      const curved = Math.pow(ao, settings.exponent);
-      const normalizer = 1 / (2 * (1 - Math.pow(0.5, settings.exponent)));
-      const shade = 1 - settings.strength * (1 - curved) * normalizer;
-      const value = Math.round(clamp01(shade) * 255);
-      const index = (localY * width + localX) * 4;
-      image.data[index] = value;
-      image.data[index + 1] = value;
-      image.data[index + 2] = value;
-      image.data[index + 3] = 255;
+    const image = context.createImageData(width, height);
+    for (let localY = 0; localY < height; localY++) {
+        for (let localX = 0; localX < width; localX++) {
+            const faceX = x + localX - face.uv.x;
+            const faceY = y + localY - face.uv.y;
+            const point = getFacePoint(face, faceX, faceY);
+            const rotation = 2 * Math.PI * hash01(x + localX, y + localY);
+            const ao = computeAO(
+                bvh,
+                point,
+                normal,
+                basis,
+                face.cuboidId,
+                rotation,
+                settings.rayCount,
+            );
+            const curved = Math.pow(ao, settings.exponent);
+            const normalizer = 1 / (2 * (1 - Math.pow(0.5, settings.exponent)));
+            const shade = 1 - settings.strength * (1 - curved) * normalizer;
+            const value = Math.round(clamp01(shade) * 255);
+            const index = (localY * width + localX) * 4;
+            image.data[index] = value;
+            image.data[index + 1] = value;
+            image.data[index + 2] = value;
+            image.data[index + 3] = 255;
+        }
     }
-  }
-  context.putImageData(image, x, y);
+    context.putImageData(image, x, y);
 }
 
 function clearLayer(layer: TextureLayer, width: number, height: number): void {
-  const context = layer.canvas.getContext('2d');
-  if (!context) return;
-  context.globalCompositeOperation = 'copy';
-  context.fillStyle = '#ffffff';
-  context.fillRect(0, 0, width, height);
-  context.globalCompositeOperation = 'source-over';
+    const context = layer.canvas.getContext('2d');
+    if (!context) return;
+    context.globalCompositeOperation = 'copy';
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, width, height);
+    context.globalCompositeOperation = 'source-over';
 }
 
 function bakeTextureAO(texture: Texture, faces: readonly AOFace[], bvh: BVHNode | null): void {
-  const generated = ensureGeneratedLayer(texture);
-  if (!generated) return;
+    const generated = ensureGeneratedLayer(texture);
+    if (!generated) return;
 
-  const width = texture.canvas.width;
-  const height = texture.canvas.height;
-  if (width <= 0 || height <= 0) return;
+    const width = texture.canvas.width;
+    const height = texture.canvas.height;
+    if (width <= 0 || height <= 0) return;
 
-  const selectedLayer = texture.selected_layer;
-  const previousAO = texture.layers.find((layer) => layer.name === AO_LAYER_NAME);
+    const selectedLayer = texture.selected_layer;
+    const previousAO = texture.layers.find((layer) => layer.name === AO_LAYER_NAME);
 
-  const layer =
-    previousAO ?? new TextureLayer({ name: AO_LAYER_NAME, blend_mode: 'multiply' }, texture);
-  layer.blend_mode = 'multiply';
-  if (layer.canvas.width !== width || layer.canvas.height !== height) {
-    layer.setSize(width, height);
-  }
-
-  if (!texture.layers.includes(layer)) texture.layers.push(layer);
-  texture.layers.splice(texture.layers.indexOf(layer), 1);
-  texture.layers.unshift(layer);
-
-  try {
-    clearLayer(layer, width, height);
-    const settings = getAOSettings();
-    if (bvh) {
-      const context = layer.canvas.getContext('2d');
-      if (context) {
-        faces.forEach((face) => paintFaceAO(context, face, bvh, width, height, settings));
-      }
+    const layer =
+        previousAO ?? new TextureLayer({name: AO_LAYER_NAME, blend_mode: 'multiply'}, texture);
+    layer.blend_mode = 'multiply';
+    if (layer.canvas.width !== width || layer.canvas.height !== height) {
+        layer.setSize(width, height);
     }
 
-    texture.layers_enabled = true;
-    texture.updateChangesAfterEdit();
-  } finally {
-    restoreTextureLayer(texture, selectedLayer);
-  }
+    if (!texture.layers.includes(layer)) texture.layers.push(layer);
+    texture.layers.splice(texture.layers.indexOf(layer), 1);
+    texture.layers.unshift(layer);
+
+    try {
+        clearLayer(layer, width, height);
+        const settings = getAOSettings();
+        if (bvh) {
+            const context = layer.canvas.getContext('2d');
+            if (context) {
+                faces.forEach((face) => paintFaceAO(context, face, bvh, width, height, settings));
+            }
+        }
+
+        texture.layers_enabled = true;
+        texture.updateChangesAfterEdit();
+    } finally {
+        restoreTextureLayer(texture, selectedLayer);
+    }
 }
 
 export function bakeAmbientOcclusion(
-  facesByTexture: ReadonlyMap<Texture, readonly AOFace[]>,
-  cuboids: readonly AOCuboid[],
+    facesByTexture: ReadonlyMap<Texture, readonly AOFace[]>,
+    cuboids: readonly AOCuboid[],
 ): void {
-  const bvh = cuboids.length > 0 ? buildBVH(cuboids) : null;
-  facesByTexture.forEach((faces, texture) => bakeTextureAO(texture, faces, bvh));
+    const bvh = cuboids.length > 0 ? buildBVH(cuboids) : null;
+    facesByTexture.forEach((faces, texture) => bakeTextureAO(texture, faces, bvh));
 }
 
 function getFaceUV(face: CubeFace): AOFaceUV | undefined {
-  const [x1, y1, x2, y2] = face.uv;
-  const x = Math.floor(Math.min(x1, x2));
-  const y = Math.floor(Math.min(y1, y2));
-  const width = Math.ceil(Math.max(x1, x2)) - x;
-  const height = Math.ceil(Math.max(y1, y2)) - y;
-  return width > 0 && height > 0 ? { x, y, width, height } : undefined;
+    const [x1, y1, x2, y2] = face.uv;
+    const x = Math.floor(Math.min(x1, x2));
+    const y = Math.floor(Math.min(y1, y2));
+    const width = Math.ceil(Math.max(x1, x2)) - x;
+    const height = Math.ceil(Math.max(y1, y2)) - y;
+    return width > 0 && height > 0 ? {x, y, width, height} : undefined;
 }
 
 export function bakeCubeAmbientOcclusion(cubes: readonly Cube[]): void {
-  const cuboids: AOCuboid[] = [];
-  const facesByTexture = new Map<Texture, AOFace[]>();
+    const cuboids: AOCuboid[] = [];
+    const facesByTexture = new Map<Texture, AOFace[]>();
 
-  cubes.forEach((cube) => {
-    const instance = getMaterialInstance(cube);
-    if (!instance) return;
+    cubes.forEach((cube) => {
+        const instance = getMaterialInstance(cube);
+        if (!instance) return;
 
-    const transform = getCubeSpaceTransform(cube);
-    if (instance.cast_ao) {
-      const bounds = getCubeWorldBounds(transform);
-      cuboids.push({ id: cube.uuid, min: bounds.min, max: bounds.max, transform });
-    }
-    if (!instance.receive_ao) return;
+        const transform = getCubeSpaceTransform(cube);
+        if (instance.cast_ao) {
+            const bounds = getCubeWorldBounds(transform);
+            cuboids.push({id: cube.uuid, min: bounds.min, max: bounds.max, transform});
+        }
+        if (!instance.receive_ao) return;
 
-    const from: Vec3 = [
-      Math.min(cube.from[0], cube.to[0]),
-      Math.min(cube.from[1], cube.to[1]),
-      Math.min(cube.from[2], cube.to[2]),
-    ];
-    const to: Vec3 = [
-      Math.max(cube.from[0], cube.to[0]),
-      Math.max(cube.from[1], cube.to[1]),
-      Math.max(cube.from[2], cube.to[2]),
-    ];
-    Object.entries(cube.faces).forEach(([direction, face]) => {
-      if (!FACE_NORMALS[direction]) return;
-      const texture = face.getTexture();
-      const uv = getFaceUV(face);
-      if (!texture || !uv) return;
+        const from: Vec3 = [
+            Math.min(cube.from[0], cube.to[0]),
+            Math.min(cube.from[1], cube.to[1]),
+            Math.min(cube.from[2], cube.to[2]),
+        ];
+        const to: Vec3 = [
+            Math.max(cube.from[0], cube.to[0]),
+            Math.max(cube.from[1], cube.to[1]),
+            Math.max(cube.from[2], cube.to[2]),
+        ];
+        Object.entries(cube.faces).forEach(([direction, face]) => {
+            if (!FACE_NORMALS[direction]) return;
+            const texture = face.getTexture();
+            const uv = getFaceUV(face);
+            if (!texture || !uv) return;
 
-      const faces = facesByTexture.get(texture) ?? [];
-      faces.push({
-        cuboidId: cube.uuid,
-        direction,
-        uv,
-        uvTransform: getFaceUVTransform(face),
-        cube: { from, to },
-        transform,
-      });
-      facesByTexture.set(texture, faces);
+            const faces = facesByTexture.get(texture) ?? [];
+            faces.push({
+                cuboidId: cube.uuid,
+                direction,
+                uv,
+                uvTransform: getFaceUVTransform(face),
+                cube: {from, to},
+                transform,
+            });
+            facesByTexture.set(texture, faces);
+        });
     });
-  });
 
-  bakeAmbientOcclusion(facesByTexture, cuboids);
+    bakeAmbientOcclusion(facesByTexture, cuboids);
 }
