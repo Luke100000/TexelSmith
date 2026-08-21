@@ -414,6 +414,10 @@ const autoPackAction = actions.find(({ id }) => id === 'texelsmith_auto_pack_uvs
 assert.equal(autoPackAction?.options.keybind.keys.key, 'u');
 assert.equal(autoPackAction?.options.keybind.keys.ctrl, true);
 assert.equal(autoPackAction?.options.keybind.keys.alt, true);
+const pruneTextureAction = actions.find(({ id }) => id === 'texelsmith_prune_texture');
+assert.equal(pruneTextureAction?.options.keybind.keys.key, 'p');
+assert.equal(pruneTextureAction?.options.keybind.keys.ctrl, true);
+assert.equal(pruneTextureAction?.options.keybind.keys.alt, true);
 assert.equal(action.options.condition(), false);
 assert.deepEqual(Object.keys(modes.options), ['edit', 'paint']);
 assert.equal(registeredCubeProperty.name, 'texelsmith_material_instance');

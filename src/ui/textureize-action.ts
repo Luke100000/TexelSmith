@@ -1,7 +1,9 @@
 import {autoPackSelectedUVs} from '../features/auto-uv';
+import {pruneUnusedTexturePixels} from '../features/texture-pruning';
 
 const ACTION_ID = 'texelsmith_textureize_selected';
 const AUTO_PACK_ACTION_ID = 'texelsmith_auto_pack_uvs';
+const PRUNE_TEXTURE_ACTION_ID = 'texelsmith_prune_texture';
 
 export function registerTextureizeAction(): () => void {
     const autoPackAction = new Action(AUTO_PACK_ACTION_ID, {
@@ -29,6 +31,33 @@ export function registerTextureizeAction(): () => void {
         },
     });
 
+    const pruneTextureAction = new Action(PRUNE_TEXTURE_ACTION_ID, {
+        name: 'Prune Unused Texture Pixels',
+        description: 'Clear pixels outside every UV on the selected texture',
+        icon: 'content_cut',
+        category: 'edit',
+        keybind: new Keybind({key: 'p', ctrl: true, alt: true}),
+        condition: () => Project.selected_texture !== null,
+        click() {
+            const texture = Project.selected_texture;
+            if (!texture) return;
+            try {
+                const pruned = pruneUnusedTexturePixels(texture);
+                Blockbench.showQuickMessage(
+                    pruned > 0
+                        ? `Pruned ${pruned} unused pixel${pruned === 1 ? '' : 's'}`
+                        : 'No unused texture pixels to prune',
+                    2_500,
+                );
+            } catch (error) {
+                Blockbench.showQuickMessage(
+                    `Could not prune texture: ${error instanceof Error ? error.message : error}`,
+                    3_500,
+                );
+            }
+        },
+    });
+
     const action = new Action(ACTION_ID, {
         name: 'Textureize Selected Cubes',
         description: 'Open the TexelSmith workflow for the selected cubes',
@@ -49,6 +78,7 @@ export function registerTextureizeAction(): () => void {
 
     return () => {
         autoPackAction.delete();
+        pruneTextureAction.delete();
         action.delete();
     };
 }
