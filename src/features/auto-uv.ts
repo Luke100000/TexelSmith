@@ -265,7 +265,7 @@ const CUBE_DIRECTIONS = ['north', 'east', 'south', 'west', 'up', 'down'] as cons
 function getCompleteCubeFaces(faces: readonly UVPlacement[]): Map<string, UVPlacement> | undefined {
     const byDirection = new Map(faces.map((face) => [face.direction, face]));
     return byDirection.size === CUBE_DIRECTIONS.length
-        && !CUBE_DIRECTIONS.some((direction) => !byDirection.has(direction))
+    && !CUBE_DIRECTIONS.some((direction) => !byDirection.has(direction))
         ? byDirection
         : undefined;
 }
@@ -727,6 +727,65 @@ function moveArtistLayer(work: TextureWork, entry: ArtistLayerSnapshot): void {
     }
 }
 
+function movePackedTexturePixels(texture: Texture, faces: readonly UVPlacement[]): void {
+    const movingFaces = faces.filter((face) => hasArea(face.assignedRect));
+    if (movingFaces.length === 0) return;
+
+    const selectedLayer = texture.selected_layer;
+    const layers = texture.layers_enabled && Array.isArray(texture.layers) && texture.layers.length > 0
+        ? texture.layers
+        : [undefined];
+    try {
+        layers.forEach((layer) => {
+            layer?.select();
+            const offset: [number, number] = layer ? [layer.offset[0], layer.offset[1]] : [0, 0];
+            texture.edit(
+                (canvas) => {
+                    const snapshot = getCanvasSnapshot(canvas);
+                    const context = canvas.getContext('2d');
+                    if (!snapshot || !context) return;
+
+                    movingFaces.forEach((face) => {
+                        const target = face.assignedRect!;
+                        context.clearRect(
+                            face.oldRect.x - offset[0],
+                            face.oldRect.y - offset[1],
+                            face.oldRect.width,
+                            face.oldRect.height,
+                        );
+                        context.clearRect(
+                            target.x - offset[0],
+                            target.y - offset[1],
+                            target.width,
+                            target.height,
+                        );
+                    });
+                    movingFaces.forEach((face) => {
+                        copySnapshotRegion(
+                            context,
+                            snapshot,
+                            face.oldRect,
+                            face.assignedRect!,
+                            offset,
+                            offset,
+                        );
+                    });
+                },
+                {method: 'canvas', no_undo: true, no_update: true},
+            );
+            texture.updateChangesAfterEdit();
+        });
+    } finally {
+        restoreTextureLayer(texture, selectedLayer);
+    }
+}
+
+function shouldMoveTextureWithUV(): boolean {
+    if (typeof BarItems === 'undefined') return false;
+    const toggle = BarItems.move_texture_with_uv as { value?: boolean } | undefined;
+    return Boolean(toggle?.value);
+}
+
 function getAllCubes(cubes: readonly Cube[]): Cube[] {
     if (cubes.length > 0) return [...cubes];
     if (typeof Cube === 'undefined') return [];
@@ -956,8 +1015,21 @@ export function autoPackSelectedUVs(cubes: readonly Cube[]): number {
     });
     if (assignments === 0) return 0;
 
-    if (typeof Undo !== 'undefined') Undo.initEdit({elements: [...affectedCubes], textures});
+    const moveTexture = shouldMoveTextureWithUV();
+    if (typeof Undo !== 'undefined') {
+        const undoAspects: { elements: Cube[]; textures?: Texture[]; bitmap?: boolean } = {
+            elements: [...affectedCubes],
+        };
+        if (moveTexture) {
+            undoAspects.textures = textures;
+            undoAspects.bitmap = true;
+        }
+        Undo.initEdit(undoAspects);
+    }
     try {
+        if (moveTexture) {
+            facesByTexture.forEach((faces, texture) => movePackedTexturePixels(texture, faces));
+        }
         facesByTexture.forEach((faces) => {
             faces.forEach((face) => {
                 if (face.assignedRect) setFaceRect(face.face, face.assignedRect);
