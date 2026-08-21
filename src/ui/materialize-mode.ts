@@ -14,6 +14,7 @@ import {
 } from '../features/material-instance';
 import {paintCubesWithMaterial, refreshMaterialInstances} from '../features/materialize';
 import {refreshAutoUVs} from '../features/auto-uv';
+import {getUVPackingSettings, saveUVPackingSettings, type UVPackingSettings} from '../features/uv-packing-settings';
 import {type AOSettings, getAOSettings, saveAOSettings,} from '../features/ao-settings';
 import {getLightingSettings, type LightingSettings, saveLightingSettings,} from '../features/lighting-settings';
 import {loadPluginState, savePluginState} from '../features/plugin-state';
@@ -97,6 +98,7 @@ interface MaterialSettingsViewModel {
 interface GlobalSettingsViewModel {
     settings: AOSettings;
     lighting: LightingSettings;
+    uvPackingSettings: UVPackingSettings;
 
     setRayCount(value: string | number): void;
 
@@ -105,6 +107,8 @@ interface GlobalSettingsViewModel {
     setStrength(value: string | number): void;
 
     setBevelLight(axis: string, value: string | number): void;
+
+    setPreferConnectedUVs(value: boolean): void;
 }
 
 interface Disposable {
@@ -1297,10 +1301,11 @@ function createMaterialSettingsComponent(
 function createGlobalSettingsComponent(
     settings: AOSettings,
     lighting: LightingSettings,
+    uvPackingSettings: UVPackingSettings,
     requestAutoRefresh: () => void,
 ): VueComponent {
     const component = {
-        data: () => ({settings, lighting}),
+        data: () => ({settings, lighting, uvPackingSettings}),
         methods: {
             setRayCount(this: GlobalSettingsViewModel, value: string | number): void {
                 const numericValue = typeof value === 'number' ? value : Number(value);
@@ -1339,6 +1344,10 @@ function createGlobalSettingsComponent(
 
                 saveLightingSettings(this.lighting);
                 requestAutoRefresh();
+            },
+            setPreferConnectedUVs(this: GlobalSettingsViewModel, value: boolean): void {
+                this.uvPackingSettings.preferConnectedUVs = value;
+                saveUVPackingSettings(this.uvPackingSettings);
             },
         },
         template: `
@@ -1385,6 +1394,17 @@ function createGlobalSettingsComponent(
             @input="setStrength($event.target.value)"
           >
           <output>{{ Number(settings.strength).toFixed(2) }}</output>
+        </div>
+        <div class="texelsmith-material-breaker"></div>
+        <div class="texelsmith-material-toggle" title="Try connected cube nets before packing faces separately. Disable this to prioritize compact UV layouts.">
+          <label>
+            <input
+              type="checkbox"
+              :checked="uvPackingSettings.preferConnectedUVs"
+              @change="setPreferConnectedUVs($event.target.checked)"
+            >
+            Prefer connected UVs
+          </label>
         </div>
         <div class="texelsmith-material-breaker"></div>
         <div class="texelsmith-material-help">
@@ -1500,6 +1520,7 @@ function registerMaterialPanels(
         component: createGlobalSettingsComponent(
             getAOSettings(),
             getLightingSettings(),
+            getUVPackingSettings(),
             requestAutoRefresh,
         ),
     });

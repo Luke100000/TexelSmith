@@ -3,6 +3,7 @@ import {getMaterialInstance, MaterialInstance} from './material-instance';
 import {paintCubesWithMaterial} from './materialize';
 import {bakeCubeAmbientOcclusion,} from './ambient-occlusion';
 import {getAutoUVFaceSize} from './auto-uv-sizing';
+import {getUVPackingSettings} from './uv-packing-settings';
 import {
     AO_LAYER_NAME,
     ensureGeneratedLayer,
@@ -36,23 +37,32 @@ interface ArtistLayerSnapshot {
     offset: [number, number];
 }
 
-interface AutoUVFace {
+interface UVPlacement {
     cube: Cube;
     face: CubeFace;
     direction: string;
     texture: Texture;
-    instance: MaterialInstance;
     oldRect: AtlasRect;
     desiredRect: AtlasRect;
     assignedRect?: AtlasRect;
+}
+
+interface MaterializedFacePlacement extends UVPlacement {
+    instance: MaterialInstance;
     regenerate: boolean;
+}
+
+interface CubeNetLayout {
+    face: UVPlacement;
+    offsetX: number;
+    offsetY: number;
 }
 
 interface TextureWork {
     texture: Texture;
     atlas: AtlasQuadtree;
     snapshot: TextureSnapshot;
-    faces: AutoUVFace[];
+    faces: MaterializedFacePlacement[];
     nonAutoFaces: AtlasRect[];
     artistLayers: ArtistLayerSnapshot[];
 }
@@ -153,6 +163,10 @@ function contains(container: AtlasRect, content: AtlasRect): boolean {
     );
 }
 
+function hasArea(rect: AtlasRect | undefined): rect is AtlasRect {
+    return rect !== undefined && rect.width > 0 && rect.height > 0;
+}
+
 function splitNode(node: AtlasNode): AtlasNode[] {
     const leftWidth = Math.floor(node.width / 2);
     const rightWidth = node.width - leftWidth;
@@ -234,16 +248,190 @@ function getDesiredRect(
     const current = getFaceRect(face);
     const currentSize = getCubeSize(cube);
     const currentFaceSize = getAutoUVFaceSize(currentSize, direction, face.rotation);
-    if (!currentFaceSize || currentFaceSize[0] <= 0 || currentFaceSize[1] <= 0) {
+    if (!currentFaceSize) {
         return current;
     }
 
     return {
         x: current.x,
         y: current.y,
-        width: Math.max(1, Math.round(currentFaceSize[0])),
-        height: Math.max(1, Math.round(currentFaceSize[1])),
+        width: currentFaceSize[0] === 0 ? 0 : Math.max(1, Math.round(currentFaceSize[0])),
+        height: currentFaceSize[1] === 0 ? 0 : Math.max(1, Math.round(currentFaceSize[1])),
     };
+}
+
+const CUBE_DIRECTIONS = ['north', 'east', 'south', 'west', 'up', 'down'] as const;
+
+function getCompleteCubeFaces(faces: readonly UVPlacement[]): Map<string, UVPlacement> | undefined {
+    const byDirection = new Map(faces.map((face) => [face.direction, face]));
+    return byDirection.size === CUBE_DIRECTIONS.length
+        && !CUBE_DIRECTIONS.some((direction) => !byDirection.has(direction))
+        ? byDirection
+        : undefined;
+}
+
+/** Returns a horizontal or vertical cube net without rotating face UVs. */
+function createCubeNet(faces: readonly UVPlacement[], vertical: boolean): CubeNetLayout[] | undefined {
+    const byDirection = getCompleteCubeFaces(faces);
+    if (!byDirection) return undefined;
+
+    const north = byDirection.get('north')!;
+    const east = byDirection.get('east')!;
+    const south = byDirection.get('south')!;
+    const west = byDirection.get('west')!;
+    const up = byDirection.get('up')!;
+    const down = byDirection.get('down')!;
+
+    if (!vertical) {
+        const sideY = Math.max(up.desiredRect.height, down.desiredRect.height);
+        return [
+            {face: north, offsetX: 0, offsetY: sideY},
+            {face: east, offsetX: north.desiredRect.width, offsetY: sideY},
+            {face: south, offsetX: north.desiredRect.width + east.desiredRect.width, offsetY: sideY},
+            {
+                face: west,
+                offsetX: north.desiredRect.width + east.desiredRect.width + south.desiredRect.width,
+                offsetY: sideY
+            },
+            {face: up, offsetX: north.desiredRect.width, offsetY: sideY - up.desiredRect.height},
+            {
+                face: down,
+                offsetX: north.desiredRect.width + east.desiredRect.width,
+                offsetY: sideY - down.desiredRect.height
+            },
+        ];
+    }
+
+    const sideX = Math.max(up.desiredRect.width, down.desiredRect.width);
+    return [
+        {face: north, offsetX: sideX, offsetY: 0},
+        {face: east, offsetX: sideX, offsetY: north.desiredRect.height},
+        {face: south, offsetX: sideX, offsetY: north.desiredRect.height + east.desiredRect.height},
+        {
+            face: west,
+            offsetX: sideX,
+            offsetY: north.desiredRect.height + east.desiredRect.height + south.desiredRect.height
+        },
+        {face: up, offsetX: sideX - up.desiredRect.width, offsetY: north.desiredRect.height},
+        {
+            face: down,
+            offsetX: sideX - down.desiredRect.width,
+            offsetY: north.desiredRect.height + east.desiredRect.height
+        },
+    ];
+}
+
+function createPlaneNet(faces: readonly UVPlacement[]): CubeNetLayout[] | undefined {
+    const byDirection = getCompleteCubeFaces(faces);
+    if (!byDirection) return undefined;
+
+    const size = getCubeSize(faces[0]!.cube);
+    const flatAxis = size.findIndex((dimension) => dimension === 0);
+    if (flatAxis < 0 || size.filter((dimension) => dimension === 0).length !== 1) return undefined;
+
+    const primaryDirections = [
+        ['east', 'west'],
+        ['up', 'down'],
+        ['north', 'south'],
+    ][flatAxis]!;
+    const first = byDirection.get(primaryDirections[0]!)!;
+    const second = byDirection.get(primaryDirections[1]!)!;
+    const width = first.desiredRect.width + second.desiredRect.width;
+    const height = Math.max(first.desiredRect.height, second.desiredRect.height);
+    if (width <= 0 || height <= 0) return undefined;
+
+    const edgePositions: readonly [number, number][] = [
+        [0, 0],
+        [width, 0],
+        [0, height],
+        [width, height],
+    ];
+    const edgeFaces = CUBE_DIRECTIONS
+        .filter((direction) => !primaryDirections.includes(direction))
+        .map((direction) => byDirection.get(direction)!);
+
+    return [
+        {face: first, offsetX: 0, offsetY: 0},
+        {face: second, offsetX: first.desiredRect.width, offsetY: 0},
+        ...edgeFaces.map((face, index) => {
+            const [edgeX, edgeY] = edgePositions[index]!;
+            return {
+                face,
+                offsetX: Math.max(0, edgeX - face.desiredRect.width),
+                offsetY: Math.max(0, edgeY - face.desiredRect.height),
+            };
+        }),
+    ];
+}
+
+function placeLayout(atlas: AtlasQuadtree, layout: readonly CubeNetLayout[]): boolean {
+    const width = Math.max(...layout.map(({face, offsetX}) => offsetX + face.desiredRect.width));
+    const height = Math.max(...layout.map(({face, offsetY}) => offsetY + face.desiredRect.height));
+    for (let y = 0; y <= atlas.height - height; y++) {
+        for (let x = 0; x <= atlas.width - width; x++) {
+            const rects = layout.map(({face, offsetX, offsetY}) => ({
+                x: x + offsetX,
+                y: y + offsetY,
+                width: face.desiredRect.width,
+                height: face.desiredRect.height,
+            }));
+            const occupiedRects = rects.filter((rect) => rect.width > 0 && rect.height > 0);
+            if (!occupiedRects.every((rect, index) => atlas.canPlace(rect) && occupiedRects.slice(0, index).every((other) => !intersects(rect, other)))) {
+                continue;
+            }
+            layout.forEach(({face}, index) => {
+                const rect = rects[index]!;
+                if (rect.width > 0 && rect.height > 0) atlas.place(rect);
+                face.assignedRect = rect;
+            });
+            return true;
+        }
+    }
+    return false;
+}
+
+function assignFace(atlas: AtlasQuadtree, face: UVPlacement): boolean {
+    const preferred = {...face.oldRect, width: face.desiredRect.width, height: face.desiredRect.height};
+    if (preferred.width === 0 || preferred.height === 0) {
+        face.assignedRect = preferred;
+        return true;
+    }
+    const assigned = atlas.canPlace(preferred)
+        ? (atlas.place(preferred), preferred)
+        : atlas.findSpace(face.desiredRect.width, face.desiredRect.height);
+    if (!assigned) return false;
+    face.assignedRect = assigned;
+    return true;
+}
+
+function assignFaces(atlas: AtlasQuadtree, faces: readonly UVPlacement[], preferConnectedUVs: boolean): UVPlacement[] {
+    const unassigned = new Set(faces);
+    const facesByCube = new Map<Cube, UVPlacement[]>();
+    faces.forEach((face) => {
+        const cubeFaces = facesByCube.get(face.cube) ?? [];
+        cubeFaces.push(face);
+        facesByCube.set(face.cube, cubeFaces);
+    });
+
+    facesByCube.forEach((cubeFaces) => {
+        const plane = createPlaneNet(cubeFaces);
+        if (plane && placeLayout(atlas, plane)) cubeFaces.forEach((face) => unassigned.delete(face));
+    });
+
+    if (preferConnectedUVs) {
+        facesByCube.forEach((cubeFaces) => {
+            if (!cubeFaces.some((face) => unassigned.has(face))) return;
+            const horizontal = createCubeNet(cubeFaces, false);
+            const vertical = createCubeNet(cubeFaces, true);
+            if (
+                (horizontal && placeLayout(atlas, horizontal)) ||
+                (vertical && placeLayout(atlas, vertical))
+            ) {
+                cubeFaces.forEach((face) => unassigned.delete(face));
+            }
+        });
+    }
+    return [...unassigned].filter((face) => !assignFace(atlas, face));
 }
 
 function getTextureSnapshot(texture: Texture): TextureSnapshot | undefined {
@@ -333,8 +521,8 @@ function setFaceRect(face: CubeFace, rect: AtlasRect): void {
     ];
 }
 
-function copyTextureRegions(texture: Texture, snapshot: TextureSnapshot, faces: AutoUVFace[]): void {
-    const copies = faces.filter((face) => !face.regenerate && face.assignedRect);
+function copyTextureRegions(texture: Texture, snapshot: TextureSnapshot, faces: MaterializedFacePlacement[]): void {
+    const copies = faces.filter((face) => !face.regenerate && hasArea(face.assignedRect));
     if (copies.length === 0) return;
 
     texture.edit(
@@ -344,8 +532,7 @@ function copyTextureRegions(texture: Texture, snapshot: TextureSnapshot, faces: 
 
             context.imageSmoothingEnabled = false;
             copies.forEach((face) => {
-                const target = face.assignedRect;
-                if (!target) return;
+                const target = face.assignedRect!;
 
                 const source = clampRect(face.oldRect, snapshot.width, snapshot.height);
                 if (!source) return;
@@ -497,10 +684,9 @@ function moveArtistLayer(work: TextureWork, entry: ArtistLayerSnapshot): void {
                 const context = canvas.getContext('2d');
                 if (!context) return;
 
-                const movingFaces = work.faces.filter((face) => face.assignedRect);
+                const movingFaces = work.faces.filter((face) => hasArea(face.assignedRect));
                 movingFaces.forEach((face) => {
-                    const target = face.assignedRect;
-                    if (!target) return;
+                    const target = face.assignedRect!;
                     context.clearRect(
                         face.oldRect.x - entry.offset[0],
                         face.oldRect.y - entry.offset[1],
@@ -516,17 +702,14 @@ function moveArtistLayer(work: TextureWork, entry: ArtistLayerSnapshot): void {
                 });
 
                 movingFaces.forEach((face) => {
-                    const target = face.assignedRect;
-                    if (target) {
-                        copySnapshotRegion(
-                            context,
-                            entry.snapshot,
-                            face.oldRect,
-                            target,
-                            entry.offset,
-                            entry.offset,
-                        );
-                    }
+                    copySnapshotRegion(
+                        context,
+                        entry.snapshot,
+                        face.oldRect,
+                        face.assignedRect!,
+                        entry.offset,
+                        entry.offset,
+                    );
                 });
                 work.nonAutoFaces.forEach((rect) => {
                     copySnapshotRegion(context, entry.snapshot, rect, rect, entry.offset, entry.offset);
@@ -561,7 +744,7 @@ export async function refreshAutoUVs(
     const materialById = new Map(materials.map((material) => [material.id, material]));
     const workByTexture = new Map<Texture, TextureWork>();
     const selectedLayersBefore = new Map<Texture, TextureLayer | null>();
-    const autoFaces: AutoUVFace[] = [];
+    const autoFaces: MaterializedFacePlacement[] = [];
 
     modelCubes.forEach((cube) => {
         const instance = getMaterialInstance(cube);
@@ -596,7 +779,7 @@ export async function refreshAutoUVs(
 
             const material = materialById.get(instance.material_id);
             const regenerate = Boolean(instance.auto_refresh && material);
-            const autoFace: AutoUVFace = {
+            const autoFace: MaterializedFacePlacement = {
                 cube,
                 face,
                 direction,
@@ -617,22 +800,14 @@ export async function refreshAutoUVs(
     let assignments = 0;
 
     workByTexture.forEach((work) => {
+        const unplaced = assignFaces(work.atlas, work.faces, getUVPackingSettings().preferConnectedUVs);
+        const unplacedFaces = new Set(unplaced);
         work.faces.forEach((autoFace) => {
-            const preferred = {
-                ...autoFace.oldRect,
-                width: autoFace.desiredRect.width,
-                height: autoFace.desiredRect.height,
-            };
-            const assigned = work.atlas.canPlace(preferred)
-                ? (work.atlas.place(preferred), preferred)
-                : work.atlas.findSpace(autoFace.desiredRect.width, autoFace.desiredRect.height);
-            if (!assigned) {
+            if (unplacedFaces.has(autoFace)) {
                 unplacedByTexture.set(autoFace.texture, (unplacedByTexture.get(autoFace.texture) ?? 0) + 1);
                 return;
             }
-
-            autoFace.assignedRect = assigned;
-            assignedFaces.add(autoFace.face);
+            if (hasArea(autoFace.assignedRect)) assignedFaces.add(autoFace.face);
             affectedCubes.add(autoFace.cube);
             assignments += 1;
         });
@@ -689,7 +864,7 @@ export async function refreshAutoUVs(
         const refreshGroups = new Map<string, { material: Material; cubes: Cube[] }>();
         const regeneratedFaces = new Set<CubeFace>();
         autoFaces.forEach((autoFace) => {
-            if (!autoFace.assignedRect || !autoFace.regenerate) return;
+            if (!hasArea(autoFace.assignedRect) || !autoFace.regenerate) return;
             regeneratedFaces.add(autoFace.face);
             const material = materialById.get(autoFace.instance.material_id);
             if (!material) return;
@@ -723,6 +898,80 @@ export async function refreshAutoUVs(
         return assignments + refreshed;
     } catch (error) {
         selectedLayersBefore.forEach((layer, texture) => restoreTextureLayer(texture, layer));
+        if (typeof Undo !== 'undefined') Undo.cancelEdit(true);
+        throw error;
+    }
+}
+
+export function autoPackSelectedUVs(cubes: readonly Cube[]): number {
+    const selectedCubes = [...cubes];
+    if (selectedCubes.length === 0) return 0;
+
+    const selected = new Set(selectedCubes);
+    const facesByTexture = new Map<Texture, UVPlacement[]>();
+    const atlases = new Map<Texture, AtlasQuadtree>();
+    const allCubes = getAllCubes([]);
+
+    allCubes.forEach((cube) => {
+        Object.entries(cube.faces).forEach(([direction, face]) => {
+            const texture = face.getTexture();
+            if (!texture || !texture.canvas) return;
+            let atlas = atlases.get(texture);
+            if (!atlas) {
+                atlas = new AtlasQuadtree(texture.canvas.width, texture.canvas.height);
+                atlases.set(texture, atlas);
+            }
+
+            const oldRect = getFaceRect(face);
+            if (!selected.has(cube)) {
+                const reserved = clampRect(oldRect, atlas.width, atlas.height);
+                if (reserved) atlas.reserve(reserved);
+                return;
+            }
+
+            const movingFaces = facesByTexture.get(texture) ?? [];
+            movingFaces.push({
+                cube,
+                face,
+                direction,
+                texture,
+                oldRect,
+                desiredRect: getDesiredRect(cube, face, direction),
+            });
+            facesByTexture.set(texture, movingFaces);
+        });
+    });
+
+    const affectedCubes = new Set<Cube>();
+    const textures = [...facesByTexture.keys()];
+    let assignments = 0;
+    facesByTexture.forEach((faces, texture) => {
+        const atlas = atlases.get(texture)!;
+        assignFaces(atlas, faces, true);
+        faces.forEach((face) => {
+            if (!face.assignedRect) return;
+            affectedCubes.add(face.cube);
+            assignments += 1;
+        });
+    });
+    if (assignments === 0) return 0;
+
+    if (typeof Undo !== 'undefined') Undo.initEdit({elements: [...affectedCubes], textures});
+    try {
+        facesByTexture.forEach((faces) => {
+            faces.forEach((face) => {
+                if (face.assignedRect) setFaceRect(face.face, face.assignedRect);
+            });
+        });
+        affectedCubes.forEach((cube) => cube.preview_controller?.updateUV(cube));
+        if (typeof Canvas !== 'undefined') {
+            Canvas.updateView({elements: [...affectedCubes], element_aspects: {faces: true, uv: true}});
+            Canvas.updateAllUVs();
+        }
+        if (typeof TickUpdates !== 'undefined') TickUpdates.main_uv = true;
+        if (typeof Undo !== 'undefined') Undo.finishEdit('Auto pack UVs');
+        return assignments;
+    } catch (error) {
         if (typeof Undo !== 'undefined') Undo.cancelEdit(true);
         throw error;
     }

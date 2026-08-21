@@ -7,6 +7,7 @@ const bundle = await readFile(bundleUrl, 'utf8');
 
 let registration;
 let action;
+const actions = [];
 let deleted = false;
 let menuAction;
 let quickMessage;
@@ -39,11 +40,18 @@ class MockAction {
   constructor(id, options) {
     this.id = id;
     this.options = options;
+    actions.push(this);
     action = this;
   }
 
   delete() {
     deleted = true;
+  }
+}
+
+class MockKeybind {
+  constructor(keys) {
+    this.keys = keys;
   }
 }
 
@@ -373,6 +381,7 @@ const context = {
       },
     },
   },
+  Keybind: MockKeybind,
   BBPlugin: {
     register(id, options) {
       registration = { id, options };
@@ -401,6 +410,10 @@ assert.equal(bundle.includes('new WebSocket'), false);
 registration.options.onload();
 assert.equal(action?.id, 'texelsmith_textureize_selected');
 assert.equal(menuAction, action);
+const autoPackAction = actions.find(({ id }) => id === 'texelsmith_auto_pack_uvs');
+assert.equal(autoPackAction?.options.keybind.keys.key, 'u');
+assert.equal(autoPackAction?.options.keybind.keys.ctrl, true);
+assert.equal(autoPackAction?.options.keybind.keys.alt, true);
 assert.equal(action.options.condition(), false);
 assert.deepEqual(Object.keys(modes.options), ['edit', 'paint']);
 assert.equal(registeredCubeProperty.name, 'texelsmith_material_instance');
