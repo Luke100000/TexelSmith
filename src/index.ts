@@ -1,10 +1,12 @@
 import {startHotReload} from './infrastructure/hot-reload';
+import {registerLinkedModels} from './features/linked-models';
 import {registerMaterializePanels} from './ui/materialize-mode';
 import {registerTextureizeAction} from './ui/textureize-action';
 
 const PLUGIN_ID = 'texel_smith';
 
 let disposeAction: (() => void) | undefined;
+let disposeLinkedModels: (() => void) | undefined;
 let disposeMaterializePanels: (() => void) | undefined;
 let disposeHotReload: (() => void) | undefined;
 
@@ -19,6 +21,7 @@ BBPlugin.register(PLUGIN_ID, {
     tags: ['Texture', 'Utility'],
 
     onload() {
+        disposeLinkedModels = registerLinkedModels();
         disposeAction = registerTextureizeAction();
         disposeMaterializePanels = registerMaterializePanels();
 
@@ -35,6 +38,9 @@ BBPlugin.register(PLUGIN_ID, {
 
         disposeAction?.();
         disposeAction = undefined;
+
+        disposeLinkedModels?.();
+        disposeLinkedModels = undefined;
 
         disposeMaterializePanels?.();
         disposeMaterializePanels = undefined;

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import vm from 'node:vm';
 
 const bundleUrl = new URL('../dist/texel_smith.js', import.meta.url);
@@ -27,6 +28,13 @@ let textureUpdated = false;
 let undoInitAspects;
 let undoFinishAction;
 let registeredCubeProperty;
+let registeredGroupProperty;
+let importFilesCallback;
+let readFilesCallback;
+let projectCompileListener;
+let projectMergeCalls = 0;
+let nextUuid = 1;
+let bbmodelSourceAvailable = true;
 const blockbenchListeners = new Map();
 const putImages = [];
 const modes = {
@@ -89,6 +97,158 @@ class MockProperty {
     registeredCubeProperty = this;
     target.properties ??= {};
     target.properties[name] = this;
+    if (target === MockGroup) registeredGroupProperty = this;
+  }
+
+  delete() {
+    delete this.target.properties[this.name];
+  }
+}
+
+const outlinerRoot = [];
+
+class MockOutlinerNode {
+  addTo(parent = 'root') {
+    this.removeFromParent();
+    this.parent = parent;
+    (parent === 'root' ? outlinerRoot : parent.children).push(this);
+    return this;
+  }
+
+  removeFromParent() {
+    const siblings = this.parent === 'root' ? outlinerRoot : this.parent?.children;
+    const index = siblings?.indexOf(this) ?? -1;
+    if (index >= 0) siblings.splice(index, 1);
+    return this;
+  }
+
+  getAllAncestors() {
+    const ancestors = [];
+    let parent = this.parent;
+    while (parent && parent !== 'root') {
+      ancestors.push(parent);
+      parent = parent.parent;
+    }
+    return ancestors;
+  }
+
+  remove(removeChildren) {
+    if (removeChildren && this.children) [...this.children].forEach((child) => child.remove(true));
+    this.removeFromParent();
+    return this;
+  }
+}
+
+class MockGroup extends MockOutlinerNode {
+  static all = [];
+  static first_selected;
+  static properties = {};
+
+  constructor(data = {}) {
+    super();
+    Object.assign(this, data);
+    this.name ??= 'group';
+    this.uuid ??= `group-${nextUuid++}`;
+    this.children = [];
+    this.parent = 'root';
+  }
+
+  init() {
+    MockGroup.all.push(this);
+    return this;
+  }
+
+  forEachChild(callback) {
+    this.children.forEach((child) => {
+      callback(child);
+      if (child instanceof MockGroup) child.forEachChild(callback);
+    });
+  }
+
+  remove(removeChildren) {
+    super.remove(removeChildren);
+    const index = MockGroup.all.indexOf(this);
+    if (index >= 0) MockGroup.all.splice(index, 1);
+    return this;
+  }
+}
+
+class MockOutlinerElement extends MockOutlinerNode {
+  static all = [];
+
+  constructor(data = {}) {
+    super();
+    Object.assign(this, data);
+    this.uuid ??= `element-${nextUuid++}`;
+    this.faces = structuredClone(data.faces ?? {});
+    this.parent = 'root';
+  }
+
+  init() {
+    MockOutlinerElement.all.push(this);
+    return this;
+  }
+
+  remove() {
+    super.remove();
+    const index = MockOutlinerElement.all.indexOf(this);
+    if (index >= 0) MockOutlinerElement.all.splice(index, 1);
+    return this;
+  }
+
+  static isTypePermitted(type) {
+    return type === 'cube';
+  }
+
+  static fromSave(data) {
+    return new MockOutlinerElement(data);
+  }
+}
+
+class MockTexture {
+  static all = [];
+
+  constructor(data = {}, uuid) {
+    Object.assign(this, data);
+    this.uuid = uuid;
+    this.source ??= '';
+    this.saved = true;
+    this.canvas = {toDataURL: () => 'data:image/png;base64,Y2FjaGVk'};
+  }
+
+  add() {
+    MockTexture.all.push(this);
+    return this;
+  }
+
+  extend(data) {
+    Object.assign(this, data);
+    return this;
+  }
+
+  fromDataURL(source) {
+    this.source = source;
+    this.saved = false;
+    return this;
+  }
+
+  loadContentFromPath(sourcePath) {
+    this.path = sourcePath;
+    this.source = sourcePath;
+    this.saved = true;
+    return this;
+  }
+
+  loadEmpty() {
+    this.source = 'data:image/png;base64,bWlzc2luZw==';
+    return this;
+  }
+
+  stopWatcher() {}
+
+  remove() {
+    const index = MockTexture.all.indexOf(this);
+    if (index >= 0) MockTexture.all.splice(index, 1);
   }
 }
 
@@ -276,7 +436,8 @@ const context = {
         statSync(path) {
           return {
             isFile() {
-              return path.endsWith('.js') || path.endsWith('.png');
+              return path.endsWith('.js') || path.endsWith('.png') ||
+                (bbmodelSourceAvailable && path.endsWith('.bbmodel'));
             },
             isDirectory() {
               return path.endsWith('/plugins/materials/nested');
@@ -293,12 +454,10 @@ const context = {
     }
     if (module === 'path') {
       return {
-        join(root, fileName) {
-          return `${root.replace(/\/$/, '')}/${fileName}`;
-        },
-        dirname(filePath) {
-          return filePath.slice(0, filePath.lastIndexOf('/'));
-        },
+        join: path.join,
+        dirname: path.dirname,
+        relative: path.relative,
+        resolve: path.resolve,
       };
     }
     if (module === 'electron') {
@@ -357,6 +516,94 @@ const context = {
     },
     addCSS() {
       return { delete() {} };
+    },
+    import(options, callback) {
+      importFilesCallback = callback;
+    },
+    read(paths, options, callback) {
+      readFilesCallback = callback;
+      return paths.map((filePath) => ({name: path.basename(filePath), path: filePath}));
+    },
+  },
+  isApp: true,
+  Project: {
+    format: {id: 'free'},
+    save_path: '/workspace/models/host.bbmodel',
+    selected_texture: null,
+  },
+  Format: {id: 'free'},
+  Group: MockGroup,
+  OutlinerElement: MockOutlinerElement,
+  Outliner: {root: outlinerRoot, elements: MockOutlinerElement.all},
+  Texture: MockTexture,
+  Canvas: {
+    updateAllBones() {},
+    updateAllPositions() {},
+    updateAllFaces() {},
+    updateView() {},
+  },
+  Codecs: {
+    project: {
+      merge(model, modelPath) {
+        projectMergeCalls++;
+        context.Undo.initEdit({
+          elements: [],
+          groups: [],
+          textures: [],
+          outliner: true,
+        });
+        const textures = model.textures.map((template) => {
+          const existing = MockTexture.all.find((texture) => texture.path === template.path);
+          if (existing) return existing;
+          const texture = new MockTexture(template, template.uuid).add();
+          if (template.relative_path) {
+            texture.loadContentFromPath(path.resolve(path.dirname(modelPath), template.relative_path));
+          } else if (template.source?.startsWith('data:')) {
+            texture.fromDataURL(template.source);
+          }
+          return texture;
+        });
+        const nodes = new Map();
+        model.elements.forEach((template) => {
+          const element = MockOutlinerElement.fromSave(template).init();
+          Object.keys(element.faces).forEach((face) => {
+            const textureIndex = template.faces?.[face]?.texture;
+            if (typeof textureIndex === 'number') element.faces[face].texture = textures[textureIndex]?.uuid;
+          });
+          nodes.set(template.uuid, element);
+        });
+        model.groups.forEach((template) => nodes.set(template.uuid, new MockGroup(template).init()));
+        const attach = (entries, parent = 'root') =>
+          entries.forEach((entry) => {
+            const node = nodes.get(typeof entry === 'string' ? entry : entry.uuid);
+            if (!node) return;
+            node.addTo(parent);
+            if (entry.children) attach(entry.children, node);
+          });
+        attach(model.outliner);
+        context.Undo.finishEdit('Merge project');
+      },
+      on(event, callback) {
+        if (event === 'compile') projectCompileListener = callback;
+      },
+      removeListener(event, callback) {
+        if (event === 'compile' && projectCompileListener === callback) projectCompileListener = undefined;
+      },
+    },
+  },
+  guid() {
+    return `generated-${nextUuid++}`;
+  },
+  pathToName(filePath, extension) {
+    const name = path.basename(filePath);
+    return extension ? name : name.replace(/\.[^.]+$/, '');
+  },
+  autoParseJSON(content) {
+    return JSON.parse(content);
+  },
+  LZUTF8: {
+    decompress(content) {
+      return content;
     },
   },
   Panels: panelsById,
@@ -940,6 +1187,138 @@ const tintedPixel = putImages.at(-1).imageData.data;
 assert.equal(putImages.length, writesBeforeTint + 1);
 assert.ok(tintedPixel[0] > tintedPixel[1]);
 assert.ok(tintedPixel[0] > tintedPixel[2]);
+
+const importLinkedAction = actions.find(({ id }) => id === 'texelsmith_import_linked_model');
+const syncLinkedAction = actions.find(({ id }) => id === 'texelsmith_sync_linked_models');
+const detachLinkedAction = actions.find(({ id }) => id === 'texelsmith_detach_linked_model');
+assert.ok(importLinkedAction);
+assert.ok(syncLinkedAction);
+assert.ok(detachLinkedAction);
+assert.equal(registeredGroupProperty.name, 'texelsmith_linked_model');
+assert.equal(registeredGroupProperty.options.default, null);
+
+const linkedModel = {
+  meta: {format_version: '5.0', model_format: 'free'},
+  resolution: {width: 16, height: 16},
+  elements: [{
+    name: 'wheel',
+    type: 'cube',
+    uuid: 'source-wheel',
+    from: [5, 0, 0],
+    to: [7, 2, 2],
+    origin: [5, 0, 0],
+    faces: {north: {texture: 0, uv: [0, 0, 16, 16]}},
+  }],
+  groups: [{
+    uuid: 'source-parts',
+    name: 'parts',
+    texelsmith_linked_model: {path: '/portal/parts.bbmodel', texture_uuids: []},
+  }],
+  outliner: [{uuid: 'source-parts', children: ['source-wheel']}],
+  textures: [{
+    uuid: 'source-texture',
+    name: 'wheel.png',
+    relative_path: 'wheel.png',
+    source: 'data:image/png;base64,d2hlZWw=',
+  }],
+};
+importLinkedAction.options.click();
+assert.ok(importFilesCallback);
+importFilesCallback([{
+  name: 'wheel.bbmodel',
+  path: '/portal/wheel.bbmodel',
+  content: JSON.stringify(linkedModel),
+}]);
+
+assert.equal(MockGroup.all.length, 2);
+const linkedRoot = MockGroup.all.find((group) => group.texelsmith_linked_model);
+const linkedElement = () => linkedRoot.children[0].children[0];
+assert.equal(linkedRoot.name, 'wheel');
+assert.equal(linkedRoot.children.length, 1);
+assert.equal(linkedElement().name, 'wheel');
+assert.equal(linkedElement().faces.north.texture, MockTexture.all[0].uuid);
+assert.match(MockTexture.all[0].path, /\.png$/);
+assert.equal(MockTexture.all[0].saved, true);
+assert.equal(linkedRoot.texelsmith_linked_model.path, '/portal/wheel.bbmodel');
+assert.equal(linkedRoot.texelsmith_linked_model.relative_path, '../../portal/wheel.bbmodel');
+assert.deepEqual(linkedRoot.texelsmith_linked_model.texture_uuids, [MockTexture.all[0].uuid]);
+
+importLinkedAction.options.click();
+importFilesCallback([{
+  name: 'wheel.bbmodel',
+  path: '/portal/wheel.bbmodel',
+  content: JSON.stringify(linkedModel),
+}]);
+const linkedRoots = MockGroup.all.filter((group) => group.texelsmith_linked_model?.path === '/portal/wheel.bbmodel');
+assert.equal(linkedRoots.length, 2);
+assert.equal(MockTexture.all.length, 1);
+assert.equal(linkedRoots[1].children[0].children[0].faces.north.texture, MockTexture.all[0].uuid);
+
+const savedLinkedModel = {
+  groups: [{
+    uuid: linkedRoot.uuid,
+    texelsmith_linked_model: structuredClone(linkedRoot.texelsmith_linked_model),
+  }],
+  textures: [{uuid: MockTexture.all[0].uuid, path: '/portal/wheel.png'}],
+};
+projectCompileListener({model: savedLinkedModel});
+assert.equal(savedLinkedModel.textures[0].source, 'data:image/png;base64,Y2FjaGVk');
+assert.equal(savedLinkedModel.textures[0].path, undefined);
+
+MockGroup.first_selected = undefined;
+linkedElement().from[0] += 3;
+linkedElement().to[0] += 3;
+linkedElement().origin[0] += 3;
+const updatedLinkedModel = structuredClone(linkedModel);
+updatedLinkedModel.elements[0].name = 'updated_wheel';
+updatedLinkedModel.textures[0].source = 'data:image/png;base64,dXBkYXRlZA==';
+syncLinkedAction.options.click();
+assert.ok(readFilesCallback);
+readFilesCallback([{
+  name: 'wheel.bbmodel',
+  path: '/portal/wheel.bbmodel',
+  content: JSON.stringify(updatedLinkedModel),
+}]);
+await new Promise((resolve) => setTimeout(resolve, 0));
+readFilesCallback([{
+  name: 'wheel.bbmodel',
+  path: '/portal/wheel.bbmodel',
+  content: JSON.stringify(updatedLinkedModel),
+}]);
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(MockGroup.all[0], linkedRoot);
+assert.equal(linkedRoot.children.length, 1);
+assert.equal(linkedElement().name, 'updated_wheel');
+assert.deepEqual(Array.from(linkedElement().from), [8, 0, 0]);
+assert.deepEqual(Array.from(linkedElement().to), [10, 2, 2]);
+assert.deepEqual(Array.from(linkedElement().origin), [8, 0, 0]);
+assert.equal(MockOutlinerElement.all.length, 2);
+assert.equal(MockTexture.all.length, 1);
+assert.equal(MockTexture.all[0].source, 'data:image/png;base64,dXBkYXRlZA==');
+assert.equal(MockTexture.all[0].saved, true);
+assert.equal(projectMergeCalls, 4);
+assert.equal(undoFinishAction, 'Sync linked model wheel');
+assert.equal(quickMessage, '2 linked models synced');
+
+MockGroup.first_selected = linkedRoot;
+bbmodelSourceAvailable = false;
+importFilesCallback = undefined;
+syncLinkedAction.options.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.ok(importFilesCallback);
+bbmodelSourceAvailable = true;
+importFilesCallback([{
+  name: 'wheel.bbmodel',
+  path: '/new-portal/wheel.bbmodel',
+  content: JSON.stringify(updatedLinkedModel),
+}]);
+assert.equal(linkedRoot.texelsmith_linked_model.path, '/new-portal/wheel.bbmodel');
+assert.equal(linkedElement().name, 'updated_wheel');
+
+assert.equal(detachLinkedAction.options.condition(), true);
+detachLinkedAction.options.click();
+assert.equal(linkedRoot.texelsmith_linked_model, null);
+assert.equal(linkedElement().name, 'updated_wheel');
 
 registration.options.onunload();
 assert.equal(deleted, true);

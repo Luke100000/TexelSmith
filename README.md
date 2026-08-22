@@ -7,6 +7,7 @@ Library and settings live beside the Edit-mode UV and Transform panels.
 
 - Browse and search built-in or user textures, including subfolders.
 - Import opaque 16×16 block textures from the newest installed Minecraft client.
+- Import BBModels as standalone snapshots and sync them again from their source files.
 - Use one texture everywhere, or directional files such as `stone_top.png`,
   `stone_side.png`, and `stone_north.png`.
 - Save material settings with the model and adjust color, bevels, tiling, and repeats.
