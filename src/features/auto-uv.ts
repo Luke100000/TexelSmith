@@ -1,7 +1,6 @@
 import {Material} from './material';
-import {getMaterialInstance, MaterialInstance} from './material-instance';
+import {getCubeSettings, getMaterialInstance, MaterialInstance} from './cube-settings';
 import {paintCubesWithMaterial} from './materialize';
-import {bakeCubeAmbientOcclusion,} from './ambient-occlusion';
 import {getAutoUVFaceSize} from './auto-uv-sizing';
 import {getUVPackingSettings} from './uv-packing-settings';
 import {
@@ -722,7 +721,8 @@ function moveArtistLayer(work: TextureWork, entry: ArtistLayerSnapshot): void {
         );
         work.texture.updateChangesAfterEdit();
     } finally {
-        restoreTextureLayer(work.texture, selectedLayer);
+        if (selectedLayer && work.texture.layers.includes(selectedLayer)) selectedLayer.select();
+        else restoreTextureLayer(work.texture, selectedLayer);
     }
 }
 
@@ -805,6 +805,7 @@ export async function refreshAutoUVs(
     const autoFaces: MaterializedFacePlacement[] = [];
 
     modelCubes.forEach((cube) => {
+        const settings = getCubeSettings(cube);
         const instance = getMaterialInstance(cube);
 
         Object.entries(cube.faces).forEach(([direction, face]) => {
@@ -828,7 +829,7 @@ export async function refreshAutoUVs(
                 workByTexture.set(texture, work);
             }
 
-            if (!instance?.auto_uv) {
+            if (!instance || !settings.auto_uv) {
                 const reserved = clampRect(oldRect, work.snapshot.width, work.snapshot.height);
                 if (reserved) work.atlas.reserve(reserved);
                 work.nonAutoFaces.push(oldRect);
@@ -836,7 +837,7 @@ export async function refreshAutoUVs(
             }
 
             const material = materialById.get(instance.material_id);
-            const regenerate = Boolean(instance.auto_refresh && material);
+            const regenerate = Boolean(settings.auto_refresh && material);
             const autoFace: MaterializedFacePlacement = {
                 cube,
                 face,
@@ -889,7 +890,6 @@ export async function refreshAutoUVs(
     }
 
     if (assignments === 0) {
-        bakeCubeAmbientOcclusion(modelCubes);
         return 0;
     }
 
@@ -944,8 +944,6 @@ export async function refreshAutoUVs(
                 manageUndo: false,
             });
         }
-
-        bakeCubeAmbientOcclusion(modelCubes);
 
         affectedCubes.forEach((cube) => cube.preview_controller?.updateUV(cube));
         if (typeof Canvas !== 'undefined') {

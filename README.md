@@ -10,9 +10,11 @@ Library and settings live beside the Edit-mode UV and Transform panels.
 - Import BBModels as standalone snapshots and sync them again from their source files.
 - Use one texture everywhere, or directional files such as `stone_top.png`,
   `stone_side.png`, and `stone_north.png`.
-- Save material settings with the model and adjust color, bevels, tiling, and repeats.
+- Save per-cube generation settings with the model and adjust color, bevels, tiling, and repeats.
 - Pack materialized faces into the atlas, regenerate eligible faces, and bake AO
   to a separate multiply layer.
+- Configure and refresh AO for cubes without assigning a material; AO-only textures
+  do not receive a generated material layer.
 
 On Linux, user materials live in `$XDG_DATA_HOME/TexelSmith/materials`; other
 desktop platforms use Blockbench’s user-data folder. Choose **Open library** in

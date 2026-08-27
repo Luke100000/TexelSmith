@@ -1,5 +1,5 @@
 import {type AOSettings, getAOSettings} from './ao-settings';
-import {getMaterialInstance} from './material-instance';
+import {getCubeSettings} from './cube-settings';
 import {
     type CubeSpaceTransform,
     getCubeSpaceTransform,
@@ -8,7 +8,7 @@ import {
     transformLocalPoint,
 } from './cube-space';
 import {type FaceUVTransform, getFaceUVTransform, mapFacePixelToLocalUV} from './face-uv';
-import {AO_LAYER_NAME, ensureGeneratedLayer, restoreTextureLayer} from './texture-layers';
+import {AO_LAYER_NAME, ensureTextureLayers, restoreTextureLayer} from './texture-layers';
 
 export const AO_MAX_DISTANCE = 64;
 const AO_EPSILON = 0.001;
@@ -387,15 +387,11 @@ function paintFaceAO(
 function clearLayer(layer: TextureLayer, width: number, height: number): void {
     const context = layer.canvas.getContext('2d');
     if (!context) return;
-    context.globalCompositeOperation = 'copy';
-    context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, width, height);
-    context.globalCompositeOperation = 'source-over';
+    context.clearRect(0, 0, width, height);
 }
 
 function bakeTextureAO(texture: Texture, faces: readonly AOFace[], bvh: BVHNode | null): void {
-    const generated = ensureGeneratedLayer(texture);
-    if (!generated) return;
+    if (!ensureTextureLayers(texture)) return;
 
     const width = texture.canvas.width;
     const height = texture.canvas.height;
@@ -454,15 +450,14 @@ export function bakeCubeAmbientOcclusion(cubes: readonly Cube[]): void {
     const facesByTexture = new Map<Texture, AOFace[]>();
 
     cubes.forEach((cube) => {
-        const instance = getMaterialInstance(cube);
-        if (!instance) return;
+        const settings = getCubeSettings(cube);
 
         const transform = getCubeSpaceTransform(cube);
-        if (instance.cast_ao) {
+        if (settings.cast_ao) {
             const bounds = getCubeWorldBounds(transform);
             cuboids.push({id: cube.uuid, min: bounds.min, max: bounds.max, transform});
         }
-        if (!instance.receive_ao) return;
+        if (!settings.receive_ao) return;
 
         const from: Vec3 = [
             Math.min(cube.from[0], cube.to[0]),

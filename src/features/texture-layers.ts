@@ -58,34 +58,38 @@ export function getGeneratedLayer(texture: Texture): TextureLayer | undefined {
     return texture.layers.find((layer) => layer.name === GENERATED_LAYER_NAME);
 }
 
+export function ensureTextureLayers(texture: Texture): boolean {
+    if (typeof TextureLayer === 'undefined' || !Array.isArray(texture.layers)) return false;
+
+    const selectedLayer = texture.selected_layer;
+    if (!texture.layers_enabled) {
+        if (typeof texture.activateLayers !== 'function') return false;
+        texture.activateLayers(false);
+    }
+    if (!texture.layers_enabled) return false;
+
+    if (texture.layers.length === 0) {
+        const original = new TextureLayer({}, texture);
+        copyTextureCanvasToLayer(texture, original);
+        texture.layers.push(original);
+    }
+    restoreArtistLayer(texture, selectedLayer);
+    return true;
+}
+
 /** Gets or creates TexelSmith's generation layer below artist layers. */
 export function ensureGeneratedLayer(texture: Texture): TextureLayer | undefined {
     if (typeof TextureLayer === 'undefined' || !Array.isArray(texture.layers)) return undefined;
+
+    const selectedLayer = texture.selected_layer;
+    if (!ensureTextureLayers(texture)) return undefined;
 
     const existing = getGeneratedLayer(texture);
     if (existing) {
         resizeLayerToTexture(texture, existing);
         orderPluginLayers(texture, existing);
-        const selectedLayer = texture.selected_layer;
-        if (!texture.layers_enabled && typeof texture.activateLayers === 'function') {
-            texture.activateLayers(false);
-        }
         restoreArtistLayer(texture, selectedLayer);
         return existing;
-    }
-
-    const selectedLayer = texture.selected_layer;
-    if (!texture.layers_enabled) {
-        if (typeof texture.activateLayers !== 'function') return undefined;
-        texture.activateLayers(false);
-    }
-    if (!texture.layers_enabled) return undefined;
-
-    // Handles textures marked as layered before their layer list is populated.
-    if (texture.layers.length === 0) {
-        const original = new TextureLayer({}, texture);
-        copyTextureCanvasToLayer(texture, original);
-        texture.layers.push(original);
     }
 
     const [width, height] = getTextureCanvasSize(texture);

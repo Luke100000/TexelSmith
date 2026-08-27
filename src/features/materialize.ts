@@ -1,9 +1,14 @@
 import {Material, MATERIAL_FACE_DIRECTIONS, type MaterialFace, type MaterialFaceDirection,} from './material';
-import {getMaterialInstance, type MaterialAxis, MaterialInstance, type MaterialTilingMode,} from './material-instance';
+import {
+    getCubeSettings,
+    getMaterialInstance,
+    type MaterialAxis,
+    MaterialInstance,
+    type MaterialTilingMode,
+} from './cube-settings';
 import {type FaceUVTransform, getFaceUVTransform, mapTexturePointToLocalUV,} from './face-uv';
 import {type CubeSpaceTransform, getCubeSpaceTransform, transformLocalDirection,} from './cube-space';
 import {getBevelLightVector} from './lighting-settings';
-import {bakeCubeAmbientOcclusion} from './ambient-occlusion';
 import {restoreTextureLayer, selectGeneratedLayer} from './texture-layers';
 
 interface PaintRegion {
@@ -792,13 +797,14 @@ export async function paintCubesWithMaterial(
 export async function refreshMaterialInstances(
     cubes: readonly Cube[],
     materials: readonly Material[],
+    force = false,
 ): Promise<number> {
     const materialById = new Map(materials.map((material) => [material.id, material]));
     const groups = new Map<string, { material: Material; cubes: Cube[] }>();
 
     cubes.forEach((cube) => {
         const instance = getMaterialInstance(cube);
-        if (!instance?.auto_refresh) return;
+        if (!instance || (!force && !getCubeSettings(cube).auto_refresh)) return;
 
         const material = materialById.get(instance.material_id);
         if (!material) return;
@@ -812,6 +818,5 @@ export async function refreshMaterialInstances(
     for (const {material, cubes: groupCubes} of groups.values()) {
         paintedCount += await paintCubesWithMaterial(groupCubes, material);
     }
-    bakeCubeAmbientOcclusion(cubes);
     return paintedCount;
 }

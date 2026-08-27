@@ -4,16 +4,21 @@ import {getMaterialLibraryPath, Material, openMaterialLibrary, scanMaterialLibra
 import {importMinecraftBlockTextures} from '../features/minecraft-import';
 import {
   assignMaterialInstance,
+  type CubeSetting,
+  CubeSettings,
+  getCubeSettings,
   getMaterialInstance,
   type MaterialAxis,
   MaterialInstance,
   type MaterialInstanceSetting,
   type MaterialTilingMode,
-  registerMaterialInstanceProperty,
+  registerCubeSettingsProperty,
+  setCubeSettings,
   setMaterialInstance,
-} from '../features/material-instance';
+} from '../features/cube-settings';
 import {paintCubesWithMaterial, refreshMaterialInstances} from '../features/materialize';
 import {refreshAutoUVs} from '../features/auto-uv';
+import {bakeCubeAmbientOcclusion} from '../features/ambient-occlusion';
 import {getUVPackingSettings, saveUVPackingSettings, type UVPackingSettings} from '../features/uv-packing-settings';
 import {type AOSettings, getAOSettings, saveAOSettings,} from '../features/ao-settings';
 import {getLightingSettings, type LightingSettings, saveLightingSettings,} from '../features/lighting-settings';
@@ -74,7 +79,7 @@ interface MaterialLibraryFolder {
 interface MaterialSettingsViewModel {
     state: MaterialState;
     copiedMaterial: MaterialInstance | undefined;
-    selectedMaterial: Material | undefined;
+    selectedSettings: CubeSettings | undefined;
     selectedInstance: MaterialInstance | undefined;
     selectedInstanceMaterial: Material | undefined;
 
@@ -82,9 +87,9 @@ interface MaterialSettingsViewModel {
 
     pasteMaterial(): Promise<void>;
 
-    paintSelectedCubes(): Promise<void>;
+    refreshSelectedCubes(): Promise<void>;
 
-    setBooleanSetting(setting: MaterialInstanceSetting, value: boolean): void;
+    setCubeSetting(setting: CubeSetting, value: boolean): void;
 
     setNumberSetting(setting: MaterialInstanceSetting, value: string | number): void;
 
@@ -490,10 +495,6 @@ function saveMaterialState(state: MaterialState): void {
     });
 }
 
-function getSelectedMaterial(state: MaterialState): Material | undefined {
-    return state.materials.find((material) => material.id === state.selected);
-}
-
 function getSelectedCubes(): Cube[] {
     return typeof Cube === 'undefined' ? [] : [...Cube.selected];
 }
@@ -534,6 +535,21 @@ function updateSelectedMaterialSetting(
 
     if (updated) state.materialRevision += 1;
     return updated;
+}
+
+function updateSelectedCubeSetting(
+    state: MaterialState,
+    setting: CubeSetting,
+    value: boolean,
+): boolean {
+    const cubes = getSelectedCubes();
+    cubes.forEach((cube) => {
+        const settings = getCubeSettings(cube);
+        settings[setting] = value;
+        setCubeSettings(cube, settings);
+    });
+    if (cubes.length > 0) state.materialRevision += 1;
+    return cubes.length > 0;
 }
 
 function getVueRuntime(): VueConstructor | undefined {
@@ -621,7 +637,8 @@ function hasMaterialFolder(materials: readonly Material[], folderPath: string): 
 
 function createMaterialLibraryComponent(
     state: MaterialState,
-    requestAutoRefresh: () => void,
+    requestMaterialRefresh: () => void,
+    requestAORefresh: () => void,
 ): VueComponent {
     let resizeObserver: ResizeObserver | undefined;
 
@@ -705,7 +722,8 @@ function createMaterialLibraryComponent(
                 state.selected = material.id;
                 assignSelectedMaterial(state, material);
                 saveMaterialState(state);
-                requestAutoRefresh();
+                requestMaterialRefresh();
+                requestAORefresh();
             },
             openFolder(this: MaterialLibraryViewModel, folderPath: string): void {
                 this.currentFolder = folderPath;
@@ -842,8 +860,9 @@ function createMaterialLibraryComponent(
 
 function createMaterialSettingsComponent(
     state: MaterialState,
-    requestAutoRefresh: () => void,
+    requestMaterialRefresh: () => void,
     requestAutoUVRefresh: () => void,
+    requestAORefresh: () => void,
 ): VueComponent {
     const component = {
         data: () => ({
@@ -851,13 +870,13 @@ function createMaterialSettingsComponent(
             copiedMaterial: undefined as MaterialInstance | undefined,
         }),
         computed: {
-            selectedMaterial(this: MaterialSettingsViewModel): Material | undefined {
-                return getSelectedMaterial(this.state);
-            },
-            selectedInstance(this: MaterialSettingsViewModel): MaterialInstance | undefined {
+            selectedSettings(this: MaterialSettingsViewModel): CubeSettings | undefined {
                 this.state.materialRevision;
                 const [cube] = getSelectedCubes();
-                return cube ? getMaterialInstance(cube) : undefined;
+                return cube ? getCubeSettings(cube) : undefined;
+            },
+            selectedInstance(this: MaterialSettingsViewModel): MaterialInstance | undefined {
+                return this.selectedSettings?.material ?? undefined;
             },
             selectedInstanceMaterial(this: MaterialSettingsViewModel): Material | undefined {
                 const instance = this.selectedInstance;
@@ -907,6 +926,7 @@ function createMaterialSettingsComponent(
                     });
                     this.state.materialRevision += 1;
                     const paintedCount = await paintCubesWithMaterial(cubes, material);
+                    bakeCubeAmbientOcclusion(getModelCubes());
 
                     if (typeof Blockbench === 'undefined') return;
                     if (paintedCount > 0) {
@@ -928,16 +948,45 @@ function createMaterialSettingsComponent(
                     this.state.isPainting = false;
                 }
             },
-            setBooleanSetting(
+            async refreshSelectedCubes(this: MaterialSettingsViewModel): Promise<void> {
+                const cubes = getSelectedCubes();
+                if (cubes.length === 0 || this.state.isPainting) return;
+
+                this.state.isPainting = true;
+                try {
+                    const paintedCount = await refreshMaterialInstances(cubes, this.state.materials, true);
+                    bakeCubeAmbientOcclusion(getModelCubes());
+                    if (typeof Blockbench !== 'undefined') {
+                        Blockbench.showQuickMessage(
+                            paintedCount > 0
+                                ? `Refreshed ${paintedCount} materialized cube${paintedCount === 1 ? '' : 's'} and ambient occlusion`
+                                : 'Refreshed ambient occlusion',
+                            2_500,
+                        );
+                    }
+                } catch (error) {
+                    if (typeof Blockbench !== 'undefined') {
+                        Blockbench.showQuickMessage(
+                            `Could not refresh: ${error instanceof Error ? error.message : error}`,
+                            3_500,
+                        );
+                    }
+                } finally {
+                    this.state.isPainting = false;
+                }
+            },
+            setCubeSetting(
                 this: MaterialSettingsViewModel,
-                setting: MaterialInstanceSetting,
+                setting: CubeSetting,
                 value: boolean,
             ): void {
-                if (!updateSelectedMaterialSetting(this.state, setting, value)) return;
+                if (!updateSelectedCubeSetting(this.state, setting, value)) return;
                 if (setting === 'auto_uv') {
                     requestAutoUVRefresh();
+                } else if (setting === 'cast_ao' || setting === 'receive_ao') {
+                    requestAORefresh();
                 } else {
-                    requestAutoRefresh();
+                    requestMaterialRefresh();
                 }
             },
             setNumberSetting(
@@ -948,19 +997,19 @@ function createMaterialSettingsComponent(
                 const numericValue = typeof value === 'number' ? value : Number(value);
                 if (!Number.isFinite(numericValue)) return;
                 if (!updateSelectedMaterialSetting(this.state, setting, numericValue)) return;
-                requestAutoRefresh();
+                requestMaterialRefresh();
             },
             setAxis(this: MaterialSettingsViewModel, value: string): void {
                 if (value !== 'x' && value !== 'y' && value !== 'z') return;
                 if (!updateSelectedMaterialSetting(this.state, 'axis', value)) return;
-                requestAutoRefresh();
+                requestMaterialRefresh();
             },
             setTilingMode(this: MaterialSettingsViewModel, value: string): void {
                 if (value !== 'smart' && value !== 'repeat') return;
                 if (!updateSelectedMaterialSetting(this.state, 'tiling_mode', value as MaterialTilingMode)) {
                     return;
                 }
-                requestAutoRefresh();
+                requestMaterialRefresh();
             },
             removeMaterial(this: MaterialSettingsViewModel): void {
                 const cubes = getSelectedCubes();
@@ -968,42 +1017,10 @@ function createMaterialSettingsComponent(
                 cubes.forEach((cube) => setMaterialInstance(cube, null));
                 this.state.materialRevision += 1;
             },
-            async paintSelectedCubes(this: MaterialSettingsViewModel): Promise<void> {
-                const cubes = getSelectedCubes();
-                const material = this.selectedMaterial;
-                if (!material || cubes.length === 0 || this.state.isPainting) return;
-
-                this.state.isPainting = true;
-                try {
-                    cubes.forEach((cube) => assignMaterialInstance(cube, material.id));
-                    this.state.materialRevision += 1;
-                    const paintedCount = await paintCubesWithMaterial(cubes, material);
-
-                    if (typeof Blockbench === 'undefined') return;
-
-                    if (paintedCount > 0) {
-                        Blockbench.showQuickMessage(
-                            `Applied ${material.name} to ${paintedCount} cube${paintedCount === 1 ? '' : 's'}`,
-                            2_000,
-                        );
-                    } else {
-                        Blockbench.showQuickMessage('Selected cubes have no assigned texture.', 2_500);
-                    }
-                } catch (error) {
-                    if (typeof Blockbench !== 'undefined') {
-                        Blockbench.showQuickMessage(
-                            `Could not load material ${material.name}: ${error instanceof Error ? error.message : error}`,
-                            3_500,
-                        );
-                    }
-                } finally {
-                    this.state.isPainting = false;
-                }
-            },
         },
         template: `
       <div class="texelsmith-material-panel texelsmith-material-settings-panel">
-        <div class="texelsmith-material-heading">Material Settings</div>
+        <div class="texelsmith-material-heading">Cube Settings</div>
         <div class="texelsmith-material-preview">
           <img
             v-if="selectedInstanceMaterial"
@@ -1042,14 +1059,15 @@ function createMaterialSettingsComponent(
             </button>
           </div>
         </div>
-        <div class="texelsmith-material-section" v-if="selectedInstance">
+        <div class="texelsmith-material-section" v-if="selectedSettings">
+          <div class="texelsmith-material-help">Automation and ambient occlusion</div>
           <div class="texelsmith-material-toggle-row">
             <div class="texelsmith-material-toggle">
               <label>
                 <input
                   type="checkbox"
-                  :checked="selectedInstance.auto_uv"
-                  @change="setBooleanSetting('auto_uv', $event.target.checked)"
+                  :checked="selectedSettings.auto_uv"
+                  @change="setCubeSetting('auto_uv', $event.target.checked)"
                 >
                 Auto UV
               </label>
@@ -1058,8 +1076,8 @@ function createMaterialSettingsComponent(
               <label>
                 <input
                   type="checkbox"
-                  :checked="selectedInstance.auto_refresh"
-                  @change="setBooleanSetting('auto_refresh', $event.target.checked)"
+                  :checked="selectedSettings.auto_refresh"
+                  @change="setCubeSetting('auto_refresh', $event.target.checked)"
                 >
                 Auto refresh
               </label>
@@ -1070,8 +1088,8 @@ function createMaterialSettingsComponent(
               <label>
                 <input
                   type="checkbox"
-                  :checked="selectedInstance.cast_ao"
-                  @change="setBooleanSetting('cast_ao', $event.target.checked)"
+                  :checked="selectedSettings.cast_ao"
+                  @change="setCubeSetting('cast_ao', $event.target.checked)"
                 >
                 Cast AO
               </label>
@@ -1080,13 +1098,15 @@ function createMaterialSettingsComponent(
               <label>
                 <input
                   type="checkbox"
-                  :checked="selectedInstance.receive_ao"
-                  @change="setBooleanSetting('receive_ao', $event.target.checked)"
+                  :checked="selectedSettings.receive_ao"
+                  @change="setCubeSetting('receive_ao', $event.target.checked)"
                 >
                 Receive AO
               </label>
             </div>
           </div>
+        </div>
+        <div class="texelsmith-material-section" v-if="selectedInstance">
           <div class="texelsmith-material-axis">
             <label>Tiling mode</label>
             <div class="texelsmith-axis-buttons" role="group" aria-label="Tiling mode">
@@ -1283,12 +1303,12 @@ function createMaterialSettingsComponent(
             Remove material
           </button>
           <button
-            class="texelsmith-button texelsmith-button--primary"
+            class="texelsmith-button"
             type="button"
-            :disabled="state.selectionCount === 0 || !selectedMaterial || state.isPainting"
-            @click="paintSelectedCubes"
+            :disabled="state.selectionCount === 0 || state.isPainting"
+            @click="refreshSelectedCubes"
           >
-            {{ state.isPainting ? 'Painting…' : 'Paint selected cubes' }}
+            Refresh
           </button>
         </div>
       </div>
@@ -1302,7 +1322,8 @@ function createGlobalSettingsComponent(
     settings: AOSettings,
     lighting: LightingSettings,
     uvPackingSettings: UVPackingSettings,
-    requestAutoRefresh: () => void,
+    requestMaterialRefresh: () => void,
+    requestAORefresh: () => void,
 ): VueComponent {
     const component = {
         data: () => ({settings, lighting, uvPackingSettings}),
@@ -1312,21 +1333,21 @@ function createGlobalSettingsComponent(
                 if (!Number.isFinite(numericValue)) return;
                 this.settings.rayCount = Math.round(numericValue);
                 saveAOSettings(this.settings);
-                requestAutoRefresh();
+                requestAORefresh();
             },
             setExponent(this: GlobalSettingsViewModel, value: string | number): void {
                 const numericValue = typeof value === 'number' ? value : Number(value);
                 if (!Number.isFinite(numericValue)) return;
                 this.settings.exponent = numericValue;
                 saveAOSettings(this.settings);
-                requestAutoRefresh();
+                requestAORefresh();
             },
             setStrength(this: GlobalSettingsViewModel, value: string | number): void {
                 const numericValue = typeof value === 'number' ? value : Number(value);
                 if (!Number.isFinite(numericValue)) return;
                 this.settings.strength = numericValue;
                 saveAOSettings(this.settings);
-                requestAutoRefresh();
+                requestAORefresh();
             },
             setBevelLight(
                 this: GlobalSettingsViewModel,
@@ -1343,7 +1364,7 @@ function createGlobalSettingsComponent(
                 else return;
 
                 saveLightingSettings(this.lighting);
-                requestAutoRefresh();
+                requestMaterialRefresh();
             },
             setPreferConnectedUVs(this: GlobalSettingsViewModel, value: boolean): void {
                 this.uvPackingSettings.preferConnectedUVs = value;
@@ -1458,8 +1479,9 @@ function createGlobalSettingsComponent(
 
 function registerMaterialPanels(
     state: MaterialState,
-    requestAutoRefresh: () => void,
+    requestMaterialRefresh: () => void,
     requestAutoUVRefresh: () => void,
+    requestAORefresh: () => void,
 ): Panel[] {
     if (typeof Panel === 'undefined' || !getVueRuntime()) {
         return [];
@@ -1479,11 +1501,15 @@ function registerMaterialPanels(
             sidebar_index: 1,
             height: 460,
         },
-        component: createMaterialLibraryComponent(state, requestAutoRefresh),
+        component: createMaterialLibraryComponent(
+            state,
+            requestMaterialRefresh,
+            requestAORefresh,
+        ),
     });
 
     const settingsPanel = new Panel(MATERIAL_SETTINGS_PANEL_ID, {
-        name: 'Material Settings',
+        name: 'Cube Settings',
         icon: 'tune',
         plugin: 'texel_smith',
         min_height: 360,
@@ -1498,7 +1524,12 @@ function registerMaterialPanels(
             sidebar_index: 1,
             height: 460,
         },
-        component: createMaterialSettingsComponent(state, requestAutoRefresh, requestAutoUVRefresh),
+        component: createMaterialSettingsComponent(
+            state,
+            requestMaterialRefresh,
+            requestAutoUVRefresh,
+            requestAORefresh,
+        ),
     });
 
     const globalSettingsPanel = new Panel(GLOBAL_SETTINGS_PANEL_ID, {
@@ -1521,7 +1552,8 @@ function registerMaterialPanels(
             getAOSettings(),
             getLightingSettings(),
             getUVPackingSettings(),
-            requestAutoRefresh,
+            requestMaterialRefresh,
+            requestAORefresh,
         ),
     });
 
@@ -1533,36 +1565,48 @@ export function registerMaterializePanels(): () => void {
         return () => undefined;
     }
 
-    registerMaterialInstanceProperty();
+    registerCubeSettingsProperty();
     const state = createReactiveState();
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     let refreshInProgress = false;
-    let fullUVRefreshPending = false;
-    const requestRefresh = (fullUVRefresh: boolean): void => {
-        fullUVRefreshPending ||= fullUVRefresh;
+    let autoUVRefreshPending = false;
+    let materialRefreshPending = false;
+    let aoRefreshPending = false;
+    const requestRefresh = (
+        request: { autoUV?: boolean; material?: boolean; ao?: boolean },
+    ): void => {
+        autoUVRefreshPending ||= Boolean(request.autoUV);
+        materialRefreshPending ||= Boolean(request.material);
+        aoRefreshPending ||= Boolean(request.ao);
         if (refreshTimer !== undefined) clearTimeout(refreshTimer);
         refreshTimer = setTimeout(() => {
             refreshTimer = undefined;
             if (refreshInProgress || state.isPainting) {
-                requestRefresh(fullUVRefreshPending);
+                requestRefresh({});
                 return;
             }
 
-            const shouldRefreshUVs = fullUVRefreshPending;
-            fullUVRefreshPending = false;
+            const shouldRefreshUVs = autoUVRefreshPending;
+            const shouldRefreshMaterials = materialRefreshPending;
+            const shouldRefreshAO = aoRefreshPending;
+            autoUVRefreshPending = false;
+            materialRefreshPending = false;
+            aoRefreshPending = false;
             const cubes = getModelCubes();
             if (cubes.length === 0) return;
 
             refreshInProgress = true;
             state.isPainting = true;
-            const refresh = shouldRefreshUVs
-                ? refreshAutoUVs(cubes, state.materials)
-                : refreshMaterialInstances(cubes, state.materials);
-            void refresh
+            const refresh = async (): Promise<void> => {
+                if (shouldRefreshUVs) await refreshAutoUVs(cubes, state.materials);
+                if (shouldRefreshMaterials) await refreshMaterialInstances(cubes, state.materials);
+                if (shouldRefreshAO) bakeCubeAmbientOcclusion(cubes);
+            };
+            void refresh()
                 .catch((error: unknown) => {
                     if (typeof Blockbench !== 'undefined') {
                         Blockbench.showQuickMessage(
-                            `Could not refresh material: ${error instanceof Error ? error.message : error}`,
+                            `Could not refresh: ${error instanceof Error ? error.message : error}`,
                             3_500,
                         );
                     }
@@ -1573,10 +1617,16 @@ export function registerMaterializePanels(): () => void {
                 });
         }, 0);
     };
-    const requestAutoRefresh = (): void => requestRefresh(false);
-    const requestAutoUVRefresh = (): void => requestRefresh(true);
+    const requestMaterialRefresh = (): void => requestRefresh({material: true});
+    const requestAutoUVRefresh = (): void => requestRefresh({autoUV: true, ao: true});
+    const requestAORefresh = (): void => requestRefresh({ao: true});
 
-    const panels = registerMaterialPanels(state, requestAutoRefresh, requestAutoUVRefresh);
+    const panels = registerMaterialPanels(
+        state,
+        requestMaterialRefresh,
+        requestAutoUVRefresh,
+        requestAORefresh,
+    );
     const disposeSelectionHighlightSuppression = suppressSelectionHighlightInMaterialSettings();
     const materialSettingsPanel = panels.find((panel) => panel.id === MATERIAL_SETTINGS_PANEL_ID);
     const refreshHighlightsAfterOpeningMaterialSettings = (): void => {
@@ -1603,10 +1653,10 @@ export function registerMaterializePanels(): () => void {
             if (aspects.uv_only && aspects.elements?.length && !aspects.textures?.length) {
                 aspects.elements.forEach((element) => {
                     const cube = element as Cube;
-                    const instance = getMaterialInstance(cube);
-                    if (!instance?.auto_uv) return;
-                    instance.auto_uv = false;
-                    setMaterialInstance(cube, instance);
+                    const settings = getCubeSettings(cube);
+                    if (!settings.auto_uv) return;
+                    settings.auto_uv = false;
+                    setCubeSettings(cube, settings);
                 });
                 state.materialRevision += 1;
                 requestAutoUVRefresh();
