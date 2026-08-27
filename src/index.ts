@@ -1,6 +1,7 @@
 import {startHotReload} from './infrastructure/hot-reload';
 import {registerLinkedModels} from './features/linked-models';
 import {registerMaterializePanels} from './ui/materialize-mode';
+import {registerRandomizeRotationAction} from './ui/randomize-rotation-action';
 import {registerTextureizeAction} from './ui/textureize-action';
 
 const PLUGIN_ID = 'texel_smith';
@@ -8,6 +9,7 @@ const PLUGIN_ID = 'texel_smith';
 let disposeAction: (() => void) | undefined;
 let disposeLinkedModels: (() => void) | undefined;
 let disposeMaterializePanels: (() => void) | undefined;
+let disposeRandomizeRotation: (() => void) | undefined;
 let disposeHotReload: (() => void) | undefined;
 
 BBPlugin.register(PLUGIN_ID, {
@@ -22,6 +24,7 @@ BBPlugin.register(PLUGIN_ID, {
 
     onload() {
         disposeLinkedModels = registerLinkedModels();
+        disposeRandomizeRotation = registerRandomizeRotationAction();
         disposeAction = registerTextureizeAction();
         disposeMaterializePanels = registerMaterializePanels();
 
@@ -38,6 +41,9 @@ BBPlugin.register(PLUGIN_ID, {
 
         disposeAction?.();
         disposeAction = undefined;
+
+        disposeRandomizeRotation?.();
+        disposeRandomizeRotation = undefined;
 
         disposeLinkedModels?.();
         disposeLinkedModels = undefined;

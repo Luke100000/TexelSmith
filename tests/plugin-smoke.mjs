@@ -27,6 +27,9 @@ let textureEditOptions;
 let textureUpdated = false;
 let undoInitAspects;
 let undoFinishAction;
+let undoRotationSnapshot;
+let undoCanceled = false;
+let activeDialog;
 let registeredCubeProperty;
 let registeredGroupProperty;
 let importFilesCallback;
@@ -60,6 +63,35 @@ class MockAction {
 class MockKeybind {
   constructor(keys) {
     this.keys = keys;
+  }
+}
+
+class MockDialog {
+  constructor(options) {
+    this.options = options;
+    this.values = Object.fromEntries(
+      Object.entries(options.form).map(([key, value]) => [key, value.value]),
+    );
+  }
+
+  show() {
+    activeDialog = this;
+    return this;
+  }
+
+  change(values) {
+    this.values = {...this.values, ...values};
+    this.options.onFormChange(this.values);
+  }
+
+  confirm() {
+    this.options.onConfirm(this.values);
+    this.options.onClose(0);
+  }
+
+  cancel() {
+    this.options.onCancel();
+    this.options.onClose(1);
   }
 }
 
@@ -142,6 +174,7 @@ class MockOutlinerNode {
 class MockGroup extends MockOutlinerNode {
   static all = [];
   static first_selected;
+  static selected = [];
   static properties = {};
 
   constructor(data = {}) {
@@ -392,6 +425,7 @@ class MockImage {
 }
 
 const context = {
+  Math: Object.assign(Object.create(Math), {random: () => 0.99}),
   Image: MockImage,
   Uint8ClampedArray,
   btoa(value) {
@@ -534,7 +568,7 @@ const context = {
   Format: {id: 'free'},
   Group: MockGroup,
   OutlinerElement: MockOutlinerElement,
-  Outliner: {root: outlinerRoot, elements: MockOutlinerElement.all},
+  Outliner: {root: outlinerRoot, elements: MockOutlinerElement.all, selected: []},
   Texture: MockTexture,
   Canvas: {
     updateAllBones() {},
@@ -611,12 +645,22 @@ const context = {
   Undo: {
     initEdit(aspects) {
       undoInitAspects = aspects;
+      undoRotationSnapshot = new Map(
+        [...(aspects.elements ?? []), ...(aspects.groups ?? [])]
+          .filter((node) => Array.isArray(node.rotation))
+          .map((node) => [node, [...node.rotation]]),
+      );
     },
     finishEdit(action) {
       undoFinishAction = action;
+      undoRotationSnapshot = undefined;
     },
-    cancelEdit() {
-      throw new Error('Unexpected undo cancellation');
+    cancelEdit(revert) {
+      undoCanceled = true;
+      if (revert) undoRotationSnapshot?.forEach((rotation, node) => {
+        node.rotation.splice(0, 3, ...rotation);
+      });
+      undoRotationSnapshot = undefined;
     },
   },
   MenuBar: {
@@ -629,6 +673,7 @@ const context = {
     },
   },
   Keybind: MockKeybind,
+  Dialog: MockDialog,
   BBPlugin: {
     register(id, options) {
       registration = { id, options };
@@ -665,6 +710,45 @@ const pruneTextureAction = actions.find(({ id }) => id === 'texelsmith_prune_tex
 assert.equal(pruneTextureAction?.options.keybind.keys.key, 'p');
 assert.equal(pruneTextureAction?.options.keybind.keys.ctrl, true);
 assert.equal(pruneTextureAction?.options.keybind.keys.alt, true);
+const randomizeRotationAction = actions.find(({ id }) => id === 'texelsmith_randomize_rotation');
+assert.equal(randomizeRotationAction?.options.name, 'Randomize Rotation');
+assert.equal(randomizeRotationAction?.options.keybind, undefined);
+assert.equal(randomizeRotationAction?.options.condition(), false);
+const rotatedElement = new MockOutlinerElement({rotation: [1, 2, 3]});
+const rotatedGroup = new MockGroup({rotation: [-1, 0, 7]});
+const rotatedChild = new MockOutlinerElement({rotation: [4, 5, 6]}).addTo(rotatedGroup);
+context.Outliner.selected.push(rotatedElement, rotatedChild);
+MockGroup.selected.push(rotatedGroup);
+const rotatedNodes = [rotatedElement, rotatedGroup, rotatedChild];
+const rotationsBefore = rotatedNodes.map((node) => [...node.rotation]);
+randomizeRotationAction.options.click();
+assert.equal(activeDialog.options.buttons[0], 'Apply');
+assert.equal(activeDialog.options.buttons[1], 'Close');
+assert.equal(activeDialog.options.form.range.type, 'range');
+assert.equal(activeDialog.options.form.step.type, 'range');
+assert.equal(activeDialog.options.form.traverse.label, 'Traverse to children');
+assert.deepEqual(rotatedElement.rotation, [14.5, 15.5, 16.5]);
+assert.deepEqual(rotatedGroup.rotation, [12.5, 13.5, 20.5]);
+assert.deepEqual(rotatedChild.rotation, rotationsBefore[2]);
+assert.equal(undoInitAspects.elements.length, 2);
+assert.equal(undoInitAspects.elements[0], rotatedElement);
+assert.equal(undoInitAspects.groups.length, 1);
+assert.equal(undoInitAspects.groups[0], rotatedGroup);
+activeDialog.change({range: 9, step: 2.25, traverse: true});
+rotatedNodes.forEach((node, index) => assert.deepEqual(node.rotation, rotationsBefore[index].map((value) => value + 9)));
+activeDialog.cancel();
+rotatedNodes.forEach((node, index) => assert.deepEqual(node.rotation, rotationsBefore[index]));
+assert.equal(undoCanceled, true);
+
+undoCanceled = false;
+randomizeRotationAction.options.click();
+activeDialog.change({range: 9, step: 2.25, traverse: true});
+activeDialog.confirm();
+rotatedNodes.forEach((node, index) => assert.deepEqual(node.rotation, rotationsBefore[index].map((value) => value + 9)));
+assert.equal(undoFinishAction, 'Randomize rotation');
+assert.equal(undoCanceled, false);
+context.Outliner.selected.length = 0;
+MockGroup.selected.length = 0;
 assert.equal(action.options.condition(), false);
 assert.deepEqual(Object.keys(modes.options), ['edit', 'paint']);
 assert.equal(registeredCubeProperty.name, 'texelsmith_material_instance');
