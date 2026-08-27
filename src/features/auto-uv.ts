@@ -3,6 +3,7 @@ import {getCubeSettings, getMaterialInstance, MaterialInstance} from './cube-set
 import {paintCubesWithMaterial} from './materialize';
 import {getAutoUVFaceSize} from './auto-uv-sizing';
 import {getUVPackingSettings} from './uv-packing-settings';
+import {getLinkedTextures} from './linked-models';
 import {
     AO_LAYER_NAME,
     ensureGeneratedLayer,
@@ -801,6 +802,7 @@ export async function refreshAutoUVs(
 
     const materialById = new Map(materials.map((material) => [material.id, material]));
     const workByTexture = new Map<Texture, TextureWork>();
+    const linkedTextures = getLinkedTextures();
     const selectedLayersBefore = new Map<Texture, TextureLayer | null>();
     const autoFaces: MaterializedFacePlacement[] = [];
 
@@ -810,7 +812,7 @@ export async function refreshAutoUVs(
 
         Object.entries(cube.faces).forEach(([direction, face]) => {
             const texture = face.getTexture();
-            if (!texture) return;
+            if (!texture || linkedTextures.has(texture)) return;
 
             const oldRect = getFaceRect(face);
             let work = workByTexture.get(texture);
@@ -972,12 +974,13 @@ export function autoPackSelectedUVs(cubes: readonly Cube[]): number {
     const selected = new Set(selectedCubes);
     const facesByTexture = new Map<Texture, UVPlacement[]>();
     const atlases = new Map<Texture, AtlasQuadtree>();
+    const linkedTextures = getLinkedTextures();
     const allCubes = getAllCubes([]);
 
     allCubes.forEach((cube) => {
         Object.entries(cube.faces).forEach(([direction, face]) => {
             const texture = face.getTexture();
-            if (!texture || !texture.canvas) return;
+            if (!texture || linkedTextures.has(texture) || !texture.canvas) return;
             let atlas = atlases.get(texture);
             if (!atlas) {
                 atlas = new AtlasQuadtree(texture.canvas.width, texture.canvas.height);

@@ -51,6 +51,27 @@ function linkedGroups(): Group[] {
     return Group.all.filter((group) => Boolean(getLink(group)));
 }
 
+function getLinkedTextureUuids(): Set<string> {
+    return new Set(linkedGroups().flatMap((group) => getLink(group)?.texture_uuids ?? []));
+}
+
+export function getLinkedTextures(): Set<Texture> {
+    const linkedTextureUuids = getLinkedTextureUuids();
+    return new Set(Texture.all.filter((texture) => linkedTextureUuids.has(texture.uuid)));
+}
+
+export function isLinkedTexture(texture: Texture): boolean {
+    return getLinkedTextureUuids().has(texture.uuid);
+}
+
+function restoreLinkedTextureState(): void {
+    getLinkedTextures().forEach((texture) => {
+        texture.stopWatcher();
+        texture.internal = true;
+        texture.saved = true;
+    });
+}
+
 function relativePath(filePath: string): string | undefined {
     if (!Project.save_path) return undefined;
     const paths = nativeModule<typeof import('node:path')>('path');
@@ -443,8 +464,21 @@ export function registerLinkedModels(): () => void {
     ];
     const compileListener = ({model}: { model: Record<string, unknown> }): void => embedLinkedTextures(model);
     projectCodec.on('compile', compileListener);
+    let restoreTimer: ReturnType<typeof setTimeout> | undefined;
+    const restoreAfterProjectLoad = (): void => {
+        restoreLinkedTextureState();
+        if (restoreTimer !== undefined) clearTimeout(restoreTimer);
+        restoreTimer = setTimeout(() => {
+            restoreTimer = undefined;
+            restoreLinkedTextureState();
+        }, 0);
+    };
+    const loadProjectListener = Blockbench.on('load_project', restoreAfterProjectLoad);
+    restoreAfterProjectLoad();
 
     return () => {
+        if (restoreTimer !== undefined) clearTimeout(restoreTimer);
+        loadProjectListener.delete();
         projectCodec.removeListener('compile', compileListener);
         actions.forEach((action) => action.delete());
         property?.delete();

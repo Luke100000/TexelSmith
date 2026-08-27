@@ -1,4 +1,5 @@
 import {autoPackSelectedUVs} from '../features/auto-uv';
+import {isLinkedTexture} from '../features/linked-models';
 import {pruneUnusedTexturePixels} from '../features/texture-pruning';
 
 const ACTION_ID = 'texelsmith_textureize_selected';
@@ -41,6 +42,13 @@ export function registerTextureizeAction(): () => void {
         click() {
             const texture = Project.selected_texture;
             if (!texture) return;
+            if (isLinkedTexture(texture)) {
+                Blockbench.showQuickMessage(
+                    'Linked model textures are managed by sync and cannot be pruned',
+                    3_000,
+                );
+                return;
+            }
             try {
                 const pruned = pruneUnusedTexturePixels(texture);
                 Blockbench.showQuickMessage(

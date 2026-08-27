@@ -8,6 +8,7 @@ import {
     transformLocalPoint,
 } from './cube-space';
 import {type FaceUVTransform, getFaceUVTransform, mapFacePixelToLocalUV} from './face-uv';
+import {getLinkedTextures} from './linked-models';
 import {AO_LAYER_NAME, ensureTextureLayers, restoreTextureLayer} from './texture-layers';
 
 export const AO_MAX_DISTANCE = 64;
@@ -448,6 +449,7 @@ function getFaceUV(face: CubeFace): AOFaceUV | undefined {
 export function bakeCubeAmbientOcclusion(cubes: readonly Cube[]): void {
     const cuboids: AOCuboid[] = [];
     const facesByTexture = new Map<Texture, AOFace[]>();
+    const linkedTextures = getLinkedTextures();
 
     cubes.forEach((cube) => {
         const settings = getCubeSettings(cube);
@@ -473,7 +475,7 @@ export function bakeCubeAmbientOcclusion(cubes: readonly Cube[]): void {
             if (!FACE_NORMALS[direction]) return;
             const texture = face.getTexture();
             const uv = getFaceUV(face);
-            if (!texture || !uv) return;
+            if (!texture || linkedTextures.has(texture) || !uv) return;
 
             const faces = facesByTexture.get(texture) ?? [];
             faces.push({

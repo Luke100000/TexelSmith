@@ -1,4 +1,5 @@
 import {restoreTextureLayer} from './texture-layers';
+import {isLinkedTexture} from './linked-models';
 
 interface UVRect {
     x: number;
@@ -77,6 +78,7 @@ function pruneCanvas(
 }
 
 export function pruneUnusedTexturePixels(texture: Texture): number {
+    if (isLinkedTexture(texture)) return 0;
     const width = texture.canvas?.width ?? 0;
     const height = texture.canvas?.height ?? 0;
     if (width <= 0 || height <= 0) return 0;

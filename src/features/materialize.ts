@@ -9,6 +9,7 @@ import {
 import {type FaceUVTransform, getFaceUVTransform, mapTexturePointToLocalUV,} from './face-uv';
 import {type CubeSpaceTransform, getCubeSpaceTransform, transformLocalDirection,} from './cube-space';
 import {getBevelLightVector} from './lighting-settings';
+import {getLinkedTextures} from './linked-models';
 import {restoreTextureLayer, selectGeneratedLayer} from './texture-layers';
 
 interface PaintRegion {
@@ -291,13 +292,19 @@ function collectTexturePaintTargets(
 } {
     const targetMap = new Map<Texture, TexturePaintRegion[]>();
     const paintableCubes = new Set<Cube>();
+    const linkedTextures = getLinkedTextures();
 
     cubes.forEach((cube) => {
         const cubeTransform = getCubeSpaceTransform(cube);
         Object.entries(cube.faces).forEach(([direction, face]) => {
             const cubeDirection = getCubeFaceDirection(direction);
             const texture = face.getTexture();
-            if (!cubeDirection || !texture || (faceFilter && !faceFilter(cube, direction, face))) {
+            if (
+                !cubeDirection ||
+                !texture ||
+                linkedTextures.has(texture) ||
+                (faceFilter && !faceFilter(cube, direction, face))
+            ) {
                 return;
             }
 

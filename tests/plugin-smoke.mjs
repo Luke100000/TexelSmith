@@ -246,6 +246,8 @@ class MockTexture {
     this.uuid = uuid;
     this.source ??= '';
     this.saved = true;
+    this.internal ??= false;
+    this.stopWatcherCalls = 0;
     this.canvas = {toDataURL: () => 'data:image/png;base64,Y2FjaGVk'};
   }
 
@@ -277,7 +279,9 @@ class MockTexture {
     return this;
   }
 
-  stopWatcher() {}
+  stopWatcher() {
+    this.stopWatcherCalls += 1;
+  }
 
   remove() {
     const index = MockTexture.all.indexOf(this);
@@ -1486,6 +1490,45 @@ assert.equal(putImages.length, writesBeforeTint + 1);
 assert.ok(tintedPixel[0] > tintedPixel[1]);
 assert.ok(tintedPixel[0] > tintedPixel[2]);
 
+assignedTexture.uuid = 'managed-texture';
+MockTexture.all.push(assignedTexture);
+const managedTextureRoot = new MockGroup({
+  texelsmith_linked_model: {
+    path: '/managed.bbmodel',
+    texture_uuids: [assignedTexture.uuid],
+  },
+}).init();
+const writesBeforeManagedRefresh = putImages.length;
+materialSettingsPanel.options.component.methods.setNumberSetting.call(materialSettings, 'tint_amount', 0.4);
+await new Promise((resolve) => setTimeout(resolve, 10));
+assert.equal(putImages.length, writesBeforeManagedRefresh);
+const aoWritesBeforeManagedRefresh = aoLayerWrites;
+autoRefreshOnlyCube.texelsmith_settings.receive_ao = true;
+globalSettingsPanel.options.component.methods.setStrength.call(
+  globalSettingsPanel.options.component.data(),
+  1.2,
+);
+await new Promise((resolve) => setTimeout(resolve, 10));
+assert.equal(aoLayerWrites, aoWritesBeforeManagedRefresh);
+autoRefreshOnlyCube.texelsmith_settings.auto_uv = true;
+const uvBeforeManagedRefresh = [...autoRefreshOnlyCube.faces.north.uv];
+const writesBeforeManagedAutoUV = putImages.length;
+finishEditListener({ aspects: { elements: [autoRefreshOnlyCube] } });
+await new Promise((resolve) => setTimeout(resolve, 10));
+assert.deepEqual(autoRefreshOnlyCube.faces.north.uv, uvBeforeManagedRefresh);
+assert.equal(putImages.length, writesBeforeManagedAutoUV);
+context.Project.selected_texture = assignedTexture;
+pruneTextureAction.options.click();
+assert.equal(quickMessage, 'Linked model textures are managed by sync and cannot be pruned');
+context.Project.selected_texture = null;
+managedTextureRoot.remove(true);
+const writesBeforeManagedRelease = putImages.length;
+materialSettingsPanel.options.component.methods.setNumberSetting.call(materialSettings, 'tint_amount', 0.45);
+await new Promise((resolve) => setTimeout(resolve, 10));
+assert.equal(putImages.length, writesBeforeManagedRelease + 1);
+MockTexture.all.splice(MockTexture.all.indexOf(assignedTexture), 1);
+delete assignedTexture.uuid;
+
 const importLinkedAction = actions.find(({ id }) => id === 'texelsmith_import_linked_model');
 const syncLinkedAction = actions.find(({ id }) => id === 'texelsmith_sync_linked_models');
 const detachLinkedAction = actions.find(({ id }) => id === 'texelsmith_detach_linked_model');
@@ -1537,9 +1580,18 @@ assert.equal(linkedElement().name, 'wheel');
 assert.equal(linkedElement().faces.north.texture, MockTexture.all[0].uuid);
 assert.match(MockTexture.all[0].path, /\.png$/);
 assert.equal(MockTexture.all[0].saved, true);
+assert.equal(MockTexture.all[0].internal, true);
 assert.equal(linkedRoot.texelsmith_linked_model.path, '/portal/wheel.bbmodel');
 assert.equal(linkedRoot.texelsmith_linked_model.relative_path, '../../portal/wheel.bbmodel');
 assert.deepEqual(linkedRoot.texelsmith_linked_model.texture_uuids, [MockTexture.all[0].uuid]);
+
+const linkedTextureWatcherStops = MockTexture.all[0].stopWatcherCalls;
+MockTexture.all[0].saved = false;
+MockTexture.all[0].internal = false;
+blockbenchListeners.get('load_project')({model: {}, path: '/workspace/models/host.bbmodel'});
+assert.equal(MockTexture.all[0].saved, true);
+assert.equal(MockTexture.all[0].internal, true);
+assert.ok(MockTexture.all[0].stopWatcherCalls > linkedTextureWatcherStops);
 
 importLinkedAction.options.click();
 importFilesCallback([{
@@ -1620,6 +1672,7 @@ assert.equal(linkedElement().name, 'updated_wheel');
 
 registration.options.onunload();
 assert.equal(deleted, true);
+assert.equal(blockbenchListeners.has('load_project'), false);
 assert.deepEqual(Object.keys(modes.options), ['edit', 'paint']);
 
 console.log('TexelSmith plugin smoke test passed.');
