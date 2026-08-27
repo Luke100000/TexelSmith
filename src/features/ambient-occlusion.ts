@@ -413,7 +413,7 @@ function bakeTextureAO(texture: Texture, faces: readonly AOFace[], bvh: BVHNode 
 
     if (!texture.layers.includes(layer)) texture.layers.push(layer);
     texture.layers.splice(texture.layers.indexOf(layer), 1);
-    texture.layers.unshift(layer);
+    texture.layers.push(layer);
 
     try {
         clearLayer(layer, width, height);

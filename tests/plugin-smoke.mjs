@@ -295,8 +295,15 @@ const textureContext = {
   },
 };
 const originalLayerWrites = [];
+const originalLayerClears = [];
 const originalLayerContext = {
   imageSmoothingEnabled: true,
+  clearRect(x, y, width, height) {
+    originalLayerClears.push({ x, y, width, height });
+  },
+  createImageData(width, height) {
+    return { width, height, data: new Uint8ClampedArray(width * height * 4) };
+  },
   getImageData(x, y, width, height) {
     return { data: new Uint8ClampedArray(width * height * 4) };
   },
@@ -304,11 +311,21 @@ const originalLayerContext = {
     originalLayerWrites.push({ imageData, x, y });
   },
 };
+const aoLayerContext = {
+  globalCompositeOperation: 'source-over',
+  fillStyle: '#ffffff',
+  fillRect() {},
+  createImageData(width, height) {
+    return { width, height, data: new Uint8ClampedArray(width * height * 4) };
+  },
+  putImageData() {},
+};
 
 class MockTextureLayer {
   constructor(data, texture) {
     this.name = data?.name ?? 'layer';
     this.texture = texture;
+    this.offset = [0, 0];
     this.canvas = {
       width: 0,
       height: 0,
@@ -316,7 +333,11 @@ class MockTextureLayer {
         return this.context;
       },
     };
-    this.canvas.context = this.name === 'generated' ? textureContext : originalLayerContext;
+    this.canvas.context = this.name === 'generated'
+      ? textureContext
+      : this.name === 'AO'
+        ? aoLayerContext
+        : originalLayerContext;
     this.ctx = this.canvas.context;
   }
 
@@ -899,7 +920,7 @@ await materialSettingsPanel.options.component.methods.paintSelectedCubes.call(ma
 assert.equal(textureUpdated, true);
 assert.deepEqual(
   Array.from(assignedTexture.layers, (layer) => layer.name),
-  ['layer', 'generated'],
+  ['generated', 'layer'],
 );
 assert.equal(assignedTexture.selected_layer.name, 'layer');
 assert.equal(originalLayerWrites.length, 0);
@@ -1235,6 +1256,67 @@ assert.equal(
   'TexelSmith warning: 1 auto-UV face did not fit in small.png. Increase the texture resolution or free atlas space, then refresh Auto UV.',
 );
 
+const materializerDisabledCube = {
+  from: [0, 0, 0],
+  to: [2, 2, 2],
+  origin: [0, 0, 0],
+  preview_controller: { updateUV() {} },
+  faces: {
+    north: { uv: [0, 0, 2, 2], rotation: 0, getTexture: () => assignedTexture },
+  },
+  texelsmith_material_instance: {
+    material_id: materialSettings.state.materials[0].id,
+    auto_uv: true,
+    auto_refresh: false,
+    cast_ao: false,
+    receive_ao: false,
+  },
+};
+let untouchedTextureEdits = 0;
+let untouchedTextureUpdates = 0;
+const untouchedTexture = {
+  name: 'untouched.png',
+  width: 16,
+  height: 16,
+  canvas: {
+    width: 16,
+    height: 16,
+    getContext: () => originalLayerContext,
+  },
+  layers: [],
+  layers_enabled: true,
+  selected_layer: null,
+  edit() { untouchedTextureEdits += 1; },
+  updateChangesAfterEdit() { untouchedTextureUpdates += 1; },
+};
+const untouchedArtistLayer = new MockTextureLayer({}, untouchedTexture);
+untouchedArtistLayer.setSize(16, 16);
+untouchedTexture.layers.push(untouchedArtistLayer);
+untouchedTexture.selected_layer = untouchedArtistLayer;
+const cubeWithoutMaterial = {
+  from: [0, 0, 0],
+  to: [2, 2, 2],
+  origin: [0, 0, 0],
+  faces: {
+    north: { uv: [0, 0, 2, 2], rotation: 0, getTexture: () => untouchedTexture },
+  },
+};
+context.Cube.all.splice(
+  0,
+  context.Cube.all.length,
+  materializerDisabledCube,
+  cubeWithoutMaterial,
+);
+const artistWritesBeforeAutoUV = originalLayerWrites.length;
+const artistClearsBeforeAutoUV = originalLayerClears.length;
+finishEditListener({ aspects: { elements: [materializerDisabledCube] } });
+await new Promise((resolve) => setTimeout(resolve, 10));
+assert.equal(originalLayerWrites.length, artistWritesBeforeAutoUV);
+assert.equal(originalLayerClears.length, artistClearsBeforeAutoUV);
+assert.equal(untouchedTextureEdits, 0);
+assert.equal(untouchedTextureUpdates, 0);
+assert.deepEqual(Array.from(untouchedTexture.layers, (layer) => layer.name), ['layer']);
+
 const autoRefreshOnlyCube = {
   from: [0, 0, 0],
   to: [2, 2, 2],
@@ -1256,6 +1338,11 @@ await new Promise((resolve) => setTimeout(resolve, 10));
 assert.equal(autoRefreshOnlyCube.texelsmith_material_instance.tiling_mode, 'repeat');
 assert.equal(putImages.length, writesBeforeTilingChange + 1);
 assert.deepEqual(Array.from(autoRefreshOnlyCube.faces.north.uv), [0, 0, 4, 4]);
+// Blockbench displays the internal bottom-to-top array in reverse order.
+assert.deepEqual(
+  Array.from(assignedTexture.layers, (layer) => layer.name),
+  ['generated', 'layer', 'AO'],
+);
 
 for (let index = 0; index < sourcePixels.length; index += 4) {
   sourcePixels[index] = 128;

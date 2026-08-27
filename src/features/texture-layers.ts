@@ -17,11 +17,18 @@ function restoreArtistLayer(texture: Texture, selectedLayer: TextureLayer | null
     getArtistLayer(texture)?.select();
 }
 
-function moveGeneratedLayerToBottom(texture: Texture, layer: TextureLayer): void {
+function orderPluginLayers(texture: Texture, layer: TextureLayer): void {
     const index = texture.layers.indexOf(layer);
-    if (index >= 0 && index !== texture.layers.length - 1) {
+    if (index > 0) {
         texture.layers.splice(index, 1);
-        texture.layers.push(layer);
+        texture.layers.unshift(layer);
+    }
+
+    const ao = texture.layers.find((candidate) => candidate.name === AO_LAYER_NAME);
+    const aoIndex = ao ? texture.layers.indexOf(ao) : -1;
+    if (ao && aoIndex !== texture.layers.length - 1) {
+        texture.layers.splice(aoIndex, 1);
+        texture.layers.push(ao);
     }
 }
 
@@ -58,7 +65,7 @@ export function ensureGeneratedLayer(texture: Texture): TextureLayer | undefined
     const existing = getGeneratedLayer(texture);
     if (existing) {
         resizeLayerToTexture(texture, existing);
-        moveGeneratedLayerToBottom(texture, existing);
+        orderPluginLayers(texture, existing);
         const selectedLayer = texture.selected_layer;
         if (!texture.layers_enabled && typeof texture.activateLayers === 'function') {
             texture.activateLayers(false);
@@ -84,7 +91,8 @@ export function ensureGeneratedLayer(texture: Texture): TextureLayer | undefined
     const [width, height] = getTextureCanvasSize(texture);
     const generated = new TextureLayer({name: GENERATED_LAYER_NAME}, texture);
     if (width > 0 && height > 0) generated.setSize(width, height);
-    texture.layers.push(generated);
+    texture.layers.unshift(generated);
+    orderPluginLayers(texture, generated);
 
     restoreArtistLayer(texture, selectedLayer);
     return generated;

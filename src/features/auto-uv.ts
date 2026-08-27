@@ -674,7 +674,10 @@ function copySnapshotRegion(
 
 function moveArtistLayer(work: TextureWork, entry: ArtistLayerSnapshot): void {
     const layer = entry.layer;
-    if (!layer) return;
+    const movingFaces = work.faces.filter(
+        (face) => face.regenerate && hasArea(face.assignedRect),
+    );
+    if (!layer || movingFaces.length === 0) return;
 
     const selectedLayer = work.texture.selected_layer;
     layer.select();
@@ -684,7 +687,6 @@ function moveArtistLayer(work: TextureWork, entry: ArtistLayerSnapshot): void {
                 const context = canvas.getContext('2d');
                 if (!context) return;
 
-                const movingFaces = work.faces.filter((face) => hasArea(face.assignedRect));
                 movingFaces.forEach((face) => {
                     const target = face.assignedRect!;
                     context.clearRect(
@@ -710,9 +712,6 @@ function moveArtistLayer(work: TextureWork, entry: ArtistLayerSnapshot): void {
                         entry.offset,
                         entry.offset,
                     );
-                });
-                work.nonAutoFaces.forEach((rect) => {
-                    copySnapshotRegion(context, entry.snapshot, rect, rect, entry.offset, entry.offset);
                 });
             },
             {
@@ -853,12 +852,18 @@ export async function refreshAutoUVs(
         });
     });
 
+    // Reserve and leave faces without auto-uv alone
+    const activeWorks = [...workByTexture.values()].filter((work) => work.faces.length > 0);
+    const restoreSelectedLayers = (): void => activeWorks.forEach(({texture}) =>
+        restoreTextureLayer(texture, selectedLayersBefore.get(texture)),
+    );
+
     const assignedFaces = new Set<CubeFace>();
     const affectedCubes = new Set<Cube>();
     const unplacedByTexture = new Map<Texture, number>();
     let assignments = 0;
 
-    workByTexture.forEach((work) => {
+    activeWorks.forEach((work) => {
         const unplaced = assignFaces(work.atlas, work.faces, getUVPackingSettings().preferConnectedUVs);
         const unplacedFaces = new Set(unplaced);
         work.faces.forEach((autoFace) => {
@@ -888,8 +893,8 @@ export async function refreshAutoUVs(
         return 0;
     }
 
-    const textures = [...workByTexture.values()].map(({texture}) => texture);
-    workByTexture.forEach((work) => {
+    const textures = activeWorks.map(({texture}) => texture);
+    activeWorks.forEach((work) => {
         ensureGeneratedLayer(work.texture);
         bindArtistLayerSnapshots(work);
     });
@@ -901,24 +906,24 @@ export async function refreshAutoUVs(
         });
     }
 
-    workByTexture.forEach((work) => {
+    activeWorks.forEach((work) => {
         selectGeneratedLayer(work.texture);
     });
 
     try {
-        workByTexture.forEach((work) => clearTexture(work.texture, work.snapshot));
+        activeWorks.forEach((work) => clearTexture(work.texture, work.snapshot));
 
         autoFaces.forEach((autoFace) => {
             if (autoFace.assignedRect) setFaceRect(autoFace.face, autoFace.assignedRect);
         });
 
-        workByTexture.forEach((work) => {
+        activeWorks.forEach((work) => {
             work.artistLayers.forEach((entry) => moveArtistLayer(work, entry));
         });
 
-        workByTexture.forEach((work) => copyTextureRegions(work.texture, work.snapshot, work.faces));
+        activeWorks.forEach((work) => copyTextureRegions(work.texture, work.snapshot, work.faces));
 
-        workByTexture.forEach((work) => copyPreservedRegions(work.texture, work.snapshot, work.nonAutoFaces));
+        activeWorks.forEach((work) => copyPreservedRegions(work.texture, work.snapshot, work.nonAutoFaces));
 
         const refreshGroups = new Map<string, { material: Material; cubes: Cube[] }>();
         const regeneratedFaces = new Set<CubeFace>();
@@ -952,11 +957,11 @@ export async function refreshAutoUVs(
         }
         if (typeof TickUpdates !== 'undefined') TickUpdates.main_uv = true;
 
-        selectedLayersBefore.forEach((layer, texture) => restoreTextureLayer(texture, layer));
+        restoreSelectedLayers();
         if (typeof Undo !== 'undefined') Undo.finishEdit('Refresh TexelSmith auto UV');
         return assignments + refreshed;
     } catch (error) {
-        selectedLayersBefore.forEach((layer, texture) => restoreTextureLayer(texture, layer));
+        restoreSelectedLayers();
         if (typeof Undo !== 'undefined') Undo.cancelEdit(true);
         throw error;
     }
