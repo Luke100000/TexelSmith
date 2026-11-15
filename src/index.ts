@@ -1,5 +1,6 @@
 import {startHotReload} from './infrastructure/hot-reload';
 import {registerLinkedModels} from './features/linked-models';
+import {registerColorRampAction} from './ui/color-ramp-action';
 import {registerMaterializePanels} from './ui/materialize-mode';
 import {registerRandomizeRotationAction} from './ui/randomize-rotation-action';
 import {registerTextureizeAction} from './ui/textureize-action';
@@ -10,6 +11,7 @@ let disposeAction: (() => void) | undefined;
 let disposeLinkedModels: (() => void) | undefined;
 let disposeMaterializePanels: (() => void) | undefined;
 let disposeRandomizeRotation: (() => void) | undefined;
+let disposeColorRamp: (() => void) | undefined;
 let disposeHotReload: (() => void) | undefined;
 
 BBPlugin.register(PLUGIN_ID, {
@@ -27,6 +29,7 @@ BBPlugin.register(PLUGIN_ID, {
         disposeRandomizeRotation = registerRandomizeRotationAction();
         disposeAction = registerTextureizeAction();
         disposeMaterializePanels = registerMaterializePanels();
+        disposeColorRamp = registerColorRampAction();
 
         if (__DEV__) {
             disposeHotReload = startHotReload(PLUGIN_ID, __HOT_RELOAD_PORT__);
@@ -50,5 +53,8 @@ BBPlugin.register(PLUGIN_ID, {
 
         disposeMaterializePanels?.();
         disposeMaterializePanels = undefined;
+
+        disposeColorRamp?.();
+        disposeColorRamp = undefined;
     },
 });

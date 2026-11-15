@@ -10,8 +10,11 @@ let registration;
 let action;
 const actions = [];
 let deleted = false;
-let menuAction;
+const menuActions = [];
 let quickMessage;
+let colorPanelColor = '#33aa55';
+let colorPanelSet;
+let copiedText;
 let openedMaterialLibraryPath;
 let openedMaterialLibraryWithSystem;
 let electronShellAvailable = true;
@@ -85,13 +88,17 @@ class MockDialog {
   }
 
   confirm() {
-    this.options.onConfirm(this.values);
-    this.options.onClose(0);
+    this.options.onConfirm?.(this.values);
+    this.options.onClose?.(0);
   }
 
   cancel() {
-    this.options.onCancel();
-    this.options.onClose(1);
+    this.options.onCancel?.();
+    this.options.onClose?.(1);
+  }
+
+  getFormResult() {
+    return this.values;
   }
 }
 
@@ -467,9 +474,23 @@ const context = {
   document: {
     createElement() {
       let drawnImage;
-      return {
+      const element = {
         width: 0,
         height: 0,
+        className: '',
+        title: '',
+        style: {},
+        children: [],
+        listeners: {},
+        addEventListener(type, callback) {
+          this.listeners[type] = callback;
+        },
+        replaceChildren(...children) {
+          this.children = children;
+        },
+        querySelectorAll() {
+          return { forEach() {} };
+        },
         getContext() {
           return {
             imageSmoothingEnabled: true,
@@ -486,6 +507,22 @@ const context = {
           };
         },
       };
+      return element;
+    },
+  },
+  ColorPanel: {
+    get() {
+      return colorPanelColor;
+    },
+    set(color) {
+      colorPanelSet = color;
+    },
+  },
+  navigator: {
+    clipboard: {
+      async writeText(text) {
+        copiedText = text;
+      },
     },
   },
   setTimeout,
@@ -701,7 +738,7 @@ const context = {
     menus: {
       tools: {
         addAction(value) {
-          menuAction = value;
+          menuActions.push(value);
         },
       },
     },
@@ -734,8 +771,9 @@ assert.equal(registration?.options.variant, 'both');
 assert.equal(bundle.includes('new WebSocket'), false);
 
 registration.options.onload();
-assert.equal(action?.id, 'texelsmith_textureize_selected');
-assert.equal(menuAction, action);
+const textureizeAction = actions.find(({ id }) => id === 'texelsmith_textureize_selected');
+assert.ok(textureizeAction);
+assert.ok(menuActions.includes(textureizeAction));
 const autoPackAction = actions.find(({ id }) => id === 'texelsmith_auto_pack_uvs');
 assert.equal(autoPackAction?.options.keybind.keys.key, 'u');
 assert.equal(autoPackAction?.options.keybind.keys.ctrl, true);
@@ -783,16 +821,46 @@ assert.equal(undoFinishAction, 'Randomize rotation');
 assert.equal(undoCanceled, false);
 context.Outliner.selected.length = 0;
 MockGroup.selected.length = 0;
-assert.equal(action.options.condition(), false);
+assert.equal(textureizeAction.options.condition(), false);
 assert.deepEqual(Object.keys(modes.options), ['edit', 'paint']);
 assert.equal(registeredCubeProperty.name, 'texelsmith_settings');
 assert.equal(registeredCubeProperty.type, 'object');
 assert.equal(registeredCubeProperty.options.default, null);
 
 context.Cube.selected.push({}, {});
-assert.equal(action.options.condition(), true);
-action.options.click();
+assert.equal(textureizeAction.options.condition(), true);
+textureizeAction.options.click();
 assert.equal(quickMessage, 'TexelSmith: 2 selected cubes');
+
+context.Cube.selected.length = 0;
+const colorRampAction = actions.find(({ id }) => id === 'texelsmith_color_ramp');
+assert.equal(colorRampAction?.options.keybind.keys.key, 'h');
+assert.equal(colorRampAction?.options.keybind.keys.ctrl, true);
+assert.equal(colorRampAction?.options.keybind.keys.alt, true);
+colorRampAction.options.click();
+assert.equal(activeDialog.options.title, 'Color Ramp');
+assert.equal(activeDialog.options.form.base.type, 'color');
+assert.equal(activeDialog.options.form.base.value, '#33aa55');
+assert.equal(activeDialog.options.form.count.value, 5);
+assert.equal(activeDialog.options.form.temperature.value, 22);
+assert.equal(activeDialog.options.form.contrast.value, 100);
+assert.equal(activeDialog.options.buttons[0], 'Close');
+const colorRampSwatches = activeDialog.options.lines[0];
+assert.equal(colorRampSwatches.children.length, 5);
+for (const swatch of colorRampSwatches.children) {
+  assert.equal(swatch.style.width, '30px');
+  assert.equal(swatch.style.height, '30px');
+}
+colorRampSwatches.children[2].listeners.click();
+assert.equal(colorPanelSet, '#33aa55');
+assert.equal(copiedText, '#33aa55');
+colorRampSwatches.children[4].listeners.click();
+assert.notEqual(colorPanelSet, '#33aa55');
+assert.equal(copiedText, colorPanelSet);
+assert.match(colorPanelSet, /^#[0-9a-f]{6}$/);
+activeDialog.change({base: {toRgb: () => ({r: 220, g: 30, b: 30})}});
+assert.equal(activeDialog.options.lines[0].children[2].style.background, '#dc1e1e');
+assert.equal(activeDialog.options.lines[0].children[2].style.width, '30px');
 
 context.Cube.selected.length = 0;
 const materialSettingsPanel = materialPanels.find(
