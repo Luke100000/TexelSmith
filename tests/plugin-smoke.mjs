@@ -20,12 +20,6 @@ let openedMaterialLibraryWithSystem;
 let electronShellAvailable = true;
 const materialPanels = [];
 const panelsById = {};
-const previewHighlights = [];
-const cubePreviewController = {
-  updateHighlight(element, hoverCube, forceOff) {
-    previewHighlights.push({ element, hoverCube, forceOff });
-  },
-};
 let textureEditOptions;
 let textureUpdated = false;
 let undoInitAspects;
@@ -47,8 +41,23 @@ const modes = {
   options: {
     edit: { id: 'edit' },
     paint: { id: 'paint' },
+    pose: { id: 'pose' },
   },
 };
+const outlinerModes = ['edit', 'paint'];
+panelsById.outliner = { condition: { modes: outlinerModes } };
+panelsById.textures = { condition: { modes: ['edit', 'paint'] } };
+class MockMode {
+  constructor(id, options) {
+    this.id = id;
+    this.options = options;
+    modes.options[id] = this;
+  }
+  delete() {
+    delete modes.options[this.id];
+  }
+}
+
 
 class MockAction {
   constructor(id, options) {
@@ -61,6 +70,10 @@ class MockAction {
   delete() {
     deleted = true;
   }
+}
+
+class MockTool {
+  delete() {}
 }
 
 class MockKeybind {
@@ -595,6 +608,9 @@ const context = {
   Panel: MockPanel,
   Property: MockProperty,
   Modes: modes,
+  Mode: MockMode,
+  Tool: MockTool,
+  ModelProject: { all: [] },
   Vue: {
     observable(value) {
       return value;
@@ -635,7 +651,7 @@ const context = {
     save_path: '/workspace/models/host.bbmodel',
     selected_texture: null,
   },
-  Format: {id: 'free'},
+  Format: {id: 'free', edit_mode: true},
   Group: MockGroup,
   OutlinerElement: MockOutlinerElement,
   Outliner: {root: outlinerRoot, elements: MockOutlinerElement.all, selected: []},
@@ -712,7 +728,7 @@ const context = {
     },
   },
   Panels: panelsById,
-  Cube: { selected: [], all: [], properties: {}, preview_controller: cubePreviewController },
+  Cube: { selected: [], all: [], properties: {} },
   Undo: {
     initEdit(aspects) {
       undoInitAspects = aspects;
@@ -822,7 +838,9 @@ assert.equal(undoCanceled, false);
 context.Outliner.selected.length = 0;
 MockGroup.selected.length = 0;
 assert.equal(textureizeAction.options.condition(), false);
-assert.deepEqual(Object.keys(modes.options), ['edit', 'paint']);
+assert.deepEqual(Object.keys(modes.options), ['edit', 'texelsmith_materialize', 'paint', 'pose']);
+assert.ok(outlinerModes.includes('texelsmith_materialize'));
+assert.ok(panelsById.textures.condition.modes.includes('texelsmith_materialize'));
 assert.equal(registeredCubeProperty.name, 'texelsmith_settings');
 assert.equal(registeredCubeProperty.type, 'object');
 assert.equal(registeredCubeProperty.options.default, null);
@@ -881,9 +899,7 @@ assert.ok(materialSettingsPanel.options.component.template.includes('@click="ref
 assert.equal(materialSettingsPanel.options.component.template.includes('Paint selected cubes'), false);
 assert.equal(globalSettingsPanel.options.component.data().settings.strength, 1.25);
 assert.ok(globalSettingsPanel.options.component.template.includes('max="2"'));
-assert.deepEqual(Array.from(materialLibraryPanel.options.condition.modes), ['edit']);
-assert.equal(materialLibraryPanel.options.default_position.attached_to, 'uv');
-assert.equal(materialLibraryPanel.options.default_position.attached_index, 1);
+assert.deepEqual(Array.from(materialLibraryPanel.options.condition.modes), ['texelsmith_materialize']);
 assert.ok(
   materialLibraryPanel.options.component.template.indexOf('terrain') <
     materialLibraryPanel.options.component.template.indexOf('refresh'),
@@ -891,18 +907,10 @@ assert.ok(
 assert.ok(materialLibraryPanel.options.component.template.includes('@keydown.stop'));
 assert.ok(materialLibraryPanel.options.component.template.includes('@keypress.stop'));
 assert.ok(materialLibraryPanel.options.component.template.includes('@keyup.stop'));
-assert.deepEqual(Array.from(materialSettingsPanel.options.condition.modes), ['edit']);
+assert.deepEqual(Array.from(materialSettingsPanel.options.condition.modes), ['texelsmith_materialize']);
 assert.equal(materialSettingsPanel.options.resizable, true);
-assert.equal(materialSettingsPanel.options.default_position.attached_to, 'transform');
-assert.equal(materialSettingsPanel.options.default_position.attached_index, 2);
 assert.ok(materialSettingsPanel.options.component.template.includes('Copy material'));
 assert.ok(materialSettingsPanel.options.component.template.includes('Paste material'));
-materialSettingsPanel.visible = true;
-cubePreviewController.updateHighlight({ selected: true }, null);
-assert.equal(previewHighlights.at(-1).forceOff, true);
-materialSettingsPanel.visible = false;
-cubePreviewController.updateHighlight({ selected: true }, null);
-assert.equal(previewHighlights.at(-1).forceOff, false);
 
 const materialLibrary = materialLibraryPanel.options.component.data();
 assert.deepEqual(
@@ -1741,6 +1749,8 @@ assert.equal(linkedElement().name, 'updated_wheel');
 registration.options.onunload();
 assert.equal(deleted, true);
 assert.equal(blockbenchListeners.has('load_project'), false);
-assert.deepEqual(Object.keys(modes.options), ['edit', 'paint']);
+assert.deepEqual(Object.keys(modes.options), ['edit', 'paint', 'pose']);
+assert.equal(outlinerModes.includes('texelsmith_materialize'), false);
+assert.equal(panelsById.textures.condition.modes.includes('texelsmith_materialize'), false);
 
 console.log('TexelSmith plugin smoke test passed.');

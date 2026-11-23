@@ -23,8 +23,8 @@ import {getUVPackingSettings, saveUVPackingSettings, type UVPackingSettings} fro
 import {type AOSettings, getAOSettings, saveAOSettings,} from '../features/ao-settings';
 import {getLightingSettings, type LightingSettings, saveLightingSettings,} from '../features/lighting-settings';
 import {loadPluginState, savePluginState} from '../features/plugin-state';
+import {MATERIALIZE_MODE_ID, registerMaterializeTab} from './materialize-tab';
 
-const EDIT_MODE_ID = 'edit';
 
 const MATERIAL_STATE_KEY = 'texelsmith_materials';
 const MATERIAL_LIBRARY_PANEL_ID = 'texelsmith_material_library';
@@ -118,14 +118,6 @@ interface GlobalSettingsViewModel {
 
 interface Disposable {
     delete(): void;
-}
-
-interface MaterialSettingsPanel {
-    isVisible?(): boolean;
-}
-
-interface HighlightableCubePreviewController {
-    updateHighlight?: (element: Cube, hoverCube?: Cube | null, forceOff?: boolean) => void;
 }
 
 const MATERIALIZE_STYLES = `
@@ -554,51 +546,6 @@ function updateSelectedCubeSetting(
 
 function getVueRuntime(): VueConstructor | undefined {
     return (globalThis as typeof globalThis & { Vue?: VueConstructor }).Vue;
-}
-
-function isMaterialSettingsOpen(): boolean {
-    const panels = (globalThis as typeof globalThis & {
-        Panels?: Record<string, MaterialSettingsPanel>;
-    }).Panels;
-    return panels?.[MATERIAL_SETTINGS_PANEL_ID]?.isVisible?.() ?? false;
-}
-
-function suppressSelectionHighlightInMaterialSettings(): (() => void) | undefined {
-    if (typeof Cube === 'undefined') return undefined;
-
-    const previewController = (Cube as unknown as {
-        preview_controller?: HighlightableCubePreviewController;
-    }).preview_controller;
-    const updateHighlight = previewController?.updateHighlight;
-    if (!previewController || !updateHighlight) return undefined;
-
-    const suppressingUpdateHighlight = (
-        element: Cube,
-        hoverCube?: Cube | null,
-        forceOff?: boolean,
-    ): void => {
-        updateHighlight.call(
-            previewController,
-            element,
-            hoverCube,
-            forceOff || (element.selected && isMaterialSettingsOpen()),
-        );
-    };
-    previewController.updateHighlight = suppressingUpdateHighlight;
-
-    return () => {
-        if (previewController.updateHighlight === suppressingUpdateHighlight) {
-            previewController.updateHighlight = updateHighlight;
-        }
-    };
-}
-
-function refreshSelectedCubeHighlights(): void {
-    if (typeof Cube === 'undefined') return;
-
-    Cube.selected.forEach((cube) => {
-        cube.preview_controller?.updateHighlight?.(cube, null);
-    });
 }
 
 function createReactiveState(): MaterialState {
@@ -1492,12 +1439,9 @@ function registerMaterialPanels(
         icon: 'palette',
         plugin: 'texel_smith',
         growable: true,
-        condition: {modes: [EDIT_MODE_ID]},
-        display_condition: {modes: [EDIT_MODE_ID]},
+        condition: {modes: [MATERIALIZE_MODE_ID]},
         default_position: {
             slot: 'left_bar',
-            attached_to: 'uv',
-            attached_index: 1,
             sidebar_index: 1,
             height: 460,
         },
@@ -1515,12 +1459,9 @@ function registerMaterialPanels(
         min_height: 360,
         growable: true,
         resizable: true,
-        condition: {modes: [EDIT_MODE_ID]},
-        display_condition: {modes: [EDIT_MODE_ID]},
+        condition: {modes: [MATERIALIZE_MODE_ID]},
         default_position: {
             slot: 'right_bar',
-            attached_to: 'transform',
-            attached_index: 2,
             sidebar_index: 1,
             height: 460,
         },
@@ -1539,12 +1480,9 @@ function registerMaterialPanels(
         min_height: 240,
         growable: true,
         resizable: true,
-        condition: {modes: [EDIT_MODE_ID]},
-        display_condition: {modes: [EDIT_MODE_ID]},
+        condition: {modes: [MATERIALIZE_MODE_ID]},
         default_position: {
             slot: 'right_bar',
-            attached_to: 'transform',
-            attached_index: 3,
             sidebar_index: 2,
             height: 300,
         },
@@ -1627,15 +1565,6 @@ export function registerMaterializePanels(): () => void {
         requestAutoUVRefresh,
         requestAORefresh,
     );
-    const disposeSelectionHighlightSuppression = suppressSelectionHighlightInMaterialSettings();
-    const materialSettingsPanel = panels.find((panel) => panel.id === MATERIAL_SETTINGS_PANEL_ID);
-    const refreshHighlightsAfterOpeningMaterialSettings = (): void => {
-        setTimeout(refreshSelectedCubeHighlights, 0);
-    };
-    materialSettingsPanel?.handle.addEventListener(
-        'mousedown',
-        refreshHighlightsAfterOpeningMaterialSettings,
-    );
     let selectionListener: Disposable | undefined;
     let editListener: Disposable | undefined;
 
@@ -1670,6 +1599,7 @@ export function registerMaterializePanels(): () => void {
         });
     }
 
+    const disposeTab = registerMaterializeTab();
     const styles =
         typeof Blockbench !== 'undefined' && typeof Blockbench.addCSS === 'function'
             ? Blockbench.addCSS(MATERIALIZE_STYLES)
@@ -1679,12 +1609,8 @@ export function registerMaterializePanels(): () => void {
         if (refreshTimer !== undefined) clearTimeout(refreshTimer);
         editListener?.delete();
         selectionListener?.delete();
-        materialSettingsPanel?.handle.removeEventListener(
-            'mousedown',
-            refreshHighlightsAfterOpeningMaterialSettings,
-        );
-        disposeSelectionHighlightSuppression?.();
         panels.forEach((panel) => panel.delete());
+        disposeTab();
         styles?.delete();
     };
 }

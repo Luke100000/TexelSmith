@@ -1,7 +1,7 @@
 # TexelSmith
 
 TexelSmith applies tiled materials to Blockbench cube models. Its Material
-Library and settings live beside the Edit-mode UV and Transform panels.
+Library and settings live in their own Materialize mode, between Edit and Paint.
 
 ## What it does
 
