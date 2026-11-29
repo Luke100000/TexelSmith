@@ -1,4 +1,5 @@
 import {startHotReload} from './infrastructure/hot-reload';
+import {registerEmbeddedTextureSaves} from './features/embedded-texture-saves';
 import {registerLinkedModels} from './features/linked-models';
 import {registerColorRampAction} from './ui/color-ramp-action';
 import {registerMaterializePanels} from './ui/materialize-mode';
@@ -8,6 +9,7 @@ import {registerTextureizeAction} from './ui/textureize-action';
 const PLUGIN_ID = 'texel_smith';
 
 let disposeAction: (() => void) | undefined;
+let disposeEmbeddedTextureSaves: (() => void) | undefined;
 let disposeLinkedModels: (() => void) | undefined;
 let disposeMaterializePanels: (() => void) | undefined;
 let disposeRandomizeRotation: (() => void) | undefined;
@@ -25,6 +27,7 @@ BBPlugin.register(PLUGIN_ID, {
     tags: ['Texture', 'Utility'],
 
     onload() {
+        disposeEmbeddedTextureSaves = registerEmbeddedTextureSaves();
         disposeLinkedModels = registerLinkedModels();
         disposeRandomizeRotation = registerRandomizeRotationAction();
         disposeAction = registerTextureizeAction();
@@ -47,6 +50,9 @@ BBPlugin.register(PLUGIN_ID, {
 
         disposeRandomizeRotation?.();
         disposeRandomizeRotation = undefined;
+
+        disposeEmbeddedTextureSaves?.();
+        disposeEmbeddedTextureSaves = undefined;
 
         disposeLinkedModels?.();
         disposeLinkedModels = undefined;
