@@ -63,6 +63,7 @@ interface TextureWork {
     atlas: AtlasQuadtree;
     snapshot: TextureSnapshot;
     faces: MaterializedFacePlacement[];
+    sharedFaces: Map<MaterializedFacePlacement, MaterializedFacePlacement[]>;
     nonAutoFaces: AtlasRect[];
     artistLayers: ArtistLayerSnapshot[];
 }
@@ -388,6 +389,55 @@ function placeLayout(atlas: AtlasQuadtree, layout: readonly CubeNetLayout[]): bo
         }
     }
     return false;
+}
+
+/** Key of a face's UV rectangle, identical for flipped copies. Empty UVs are never shared. */
+function getSharedUVKey(face: CubeFace): string | undefined {
+    const [x1, y1, x2, y2] = face.uv;
+    if (x1 === x2 || y1 === y2) return undefined;
+    return [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)].join(',');
+}
+
+/**
+ * Faces on one texture with the same UV rectangle (flips aside) share it on purpose,
+ * so only the first of them is packed and the others reuse its rect via `shareAssignedRects`.
+ * The packed face is sized to fit the largest of its group.
+ */
+function collapseSharedUVs<T extends UVPlacement>(faces: readonly T[]): {
+    leaders: T[];
+    followers: Map<T, T[]>;
+} {
+    const leaders: T[] = [];
+    const groups = new Map<string, T[]>();
+    faces.forEach((face) => {
+        const key = getSharedUVKey(face.face);
+        const group = key && groups.get(key);
+        if (group) {
+            group.push(face);
+            return;
+        }
+        leaders.push(face);
+        if (key) groups.set(key, [face]);
+    });
+
+    const followers = new Map<T, T[]>();
+    groups.forEach(([leader, ...rest]) => {
+        if (rest.length === 0) return;
+        followers.set(leader!, rest);
+        rest.forEach((face) => {
+            leader!.desiredRect.width = Math.max(leader!.desiredRect.width, face.desiredRect.width);
+            leader!.desiredRect.height = Math.max(leader!.desiredRect.height, face.desiredRect.height);
+        });
+    });
+    return {leaders, followers};
+}
+
+function shareAssignedRects(leader: UVPlacement, followers: readonly UVPlacement[] = []): void {
+    const rect = leader.assignedRect;
+    if (!rect) return;
+    followers.forEach((face) => {
+        face.assignedRect = rect;
+    });
 }
 
 function assignFace(atlas: AtlasQuadtree, face: UVPlacement): boolean {
@@ -825,6 +875,7 @@ export async function refreshAutoUVs(
                     atlas: new AtlasQuadtree(snapshot.width, snapshot.height),
                     snapshot,
                     faces: [],
+                    sharedFaces: new Map(),
                     nonAutoFaces: [],
                     artistLayers: getArtistLayerSnapshots(texture),
                 };
@@ -855,6 +906,12 @@ export async function refreshAutoUVs(
         });
     });
 
+    workByTexture.forEach((work) => {
+        const {leaders, followers} = collapseSharedUVs(work.faces);
+        work.faces = leaders;
+        work.sharedFaces = followers;
+    });
+
     // Reserve and leave faces without auto-uv alone
     const activeWorks = [...workByTexture.values()].filter((work) => work.faces.length > 0);
     const restoreSelectedLayers = (): void => activeWorks.forEach(({texture}) =>
@@ -869,14 +926,19 @@ export async function refreshAutoUVs(
     activeWorks.forEach((work) => {
         const unplaced = assignFaces(work.atlas, work.faces, getUVPackingSettings().preferConnectedUVs);
         const unplacedFaces = new Set(unplaced);
-        work.faces.forEach((autoFace) => {
-            if (unplacedFaces.has(autoFace)) {
-                unplacedByTexture.set(autoFace.texture, (unplacedByTexture.get(autoFace.texture) ?? 0) + 1);
+        work.faces.forEach((leader) => {
+            const followers = work.sharedFaces.get(leader);
+            const group = [leader, ...followers ?? []];
+            if (unplacedFaces.has(leader)) {
+                unplacedByTexture.set(leader.texture, (unplacedByTexture.get(leader.texture) ?? 0) + group.length);
                 return;
             }
-            if (hasArea(autoFace.assignedRect)) assignedFaces.add(autoFace.face);
-            affectedCubes.add(autoFace.cube);
-            assignments += 1;
+            shareAssignedRects(leader, followers);
+            group.forEach((autoFace) => {
+                if (hasArea(autoFace.assignedRect)) assignedFaces.add(autoFace.face);
+                affectedCubes.add(autoFace.cube);
+                assignments += 1;
+            });
         });
     });
 
@@ -929,7 +991,7 @@ export async function refreshAutoUVs(
 
         const refreshGroups = new Map<string, { material: Material; cubes: Cube[] }>();
         const regeneratedFaces = new Set<CubeFace>();
-        autoFaces.forEach((autoFace) => {
+        activeWorks.flatMap((work) => work.faces).forEach((autoFace) => {
             if (!hasArea(autoFace.assignedRect) || !autoFace.regenerate) return;
             regeneratedFaces.add(autoFace.face);
             const material = materialById.get(autoFace.instance.material_id);
@@ -1009,10 +1071,14 @@ export function autoPackSelectedUVs(cubes: readonly Cube[]): number {
 
     const affectedCubes = new Set<Cube>();
     const textures = [...facesByTexture.keys()];
+    const leadersByTexture = new Map<Texture, UVPlacement[]>();
     let assignments = 0;
     facesByTexture.forEach((faces, texture) => {
         const atlas = atlases.get(texture)!;
-        assignFaces(atlas, faces, true);
+        const {leaders, followers} = collapseSharedUVs(faces);
+        assignFaces(atlas, leaders, true);
+        leaders.forEach((leader) => shareAssignedRects(leader, followers.get(leader)));
+        leadersByTexture.set(texture, leaders);
         faces.forEach((face) => {
             if (!face.assignedRect) return;
             affectedCubes.add(face.cube);
@@ -1034,7 +1100,7 @@ export function autoPackSelectedUVs(cubes: readonly Cube[]): number {
     }
     try {
         if (moveTexture) {
-            facesByTexture.forEach((faces, texture) => movePackedTexturePixels(texture, faces));
+            leadersByTexture.forEach((leaders, texture) => movePackedTexturePixels(texture, leaders));
         }
         facesByTexture.forEach((faces) => {
             faces.forEach((face) => {

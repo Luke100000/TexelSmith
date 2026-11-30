@@ -1746,6 +1746,28 @@ detachLinkedAction.options.click();
 assert.equal(linkedRoot.texelsmith_linked_model, null);
 assert.equal(linkedElement().name, 'updated_wheel');
 
+// Faces sharing one UV rect (even flipped) are packed and moved together.
+const sharedTexture = { name: 'shared.png', canvas: { width: 16, height: 16 } };
+const sharedCube = (uv) => ({
+  from: [0, 0, 0],
+  to: [2, 2, 2],
+  preview_controller: { updateUV() {} },
+  faces: { north: { uv, rotation: 0, getTexture: () => sharedTexture } },
+});
+const sharedA = sharedCube([0, 0, 2, 2]);
+const sharedB = sharedCube([2, 2, 0, 0]);
+const sharedC = sharedCube([4, 0, 6, 2]);
+const sharedBlocker = sharedCube([0, 0, 2, 2]);
+context.Cube.all.splice(0, context.Cube.all.length, sharedA, sharedB, sharedC, sharedBlocker);
+context.Cube.selected.splice(0, context.Cube.selected.length, sharedA, sharedB, sharedC);
+autoPackAction.options.click();
+const [ax1, ay1, ax2, ay2] = sharedA.faces.north.uv;
+assert.notDeepEqual([ax1, ay1, ax2, ay2], [0, 0, 2, 2]);
+assert.deepEqual(Array.from(sharedB.faces.north.uv), [ax2, ay2, ax1, ay1]);
+assert.deepEqual(Array.from(sharedC.faces.north.uv), [4, 0, 6, 2]);
+context.Cube.all.length = 0;
+context.Cube.selected.length = 0;
+
 registration.options.onunload();
 assert.equal(deleted, true);
 assert.equal(blockbenchListeners.has('load_project'), false);
