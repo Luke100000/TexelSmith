@@ -10,12 +10,12 @@ function srgbToLinear(channel: number): number {
     return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
 }
 
-function linearToSrgb(value: number): number {
+export function linearToSrgb(value: number): number {
     const clamped = Math.min(1, Math.max(0, value));
     return clamped <= 0.0031308 ? clamped * 12.92 : 1.055 * clamped ** (1 / 2.4) - 0.055;
 }
 
-function rgbToOklab(red: number, green: number, blue: number): [number, number, number] {
+export function rgbToOklab(red: number, green: number, blue: number): [number, number, number] {
     const linearRed = srgbToLinear(red);
     const linearGreen = srgbToLinear(green);
     const linearBlue = srgbToLinear(blue);
@@ -31,7 +31,7 @@ function rgbToOklab(red: number, green: number, blue: number): [number, number, 
     ];
 }
 
-function oklabToLinear(lightness: number, a: number, b: number): [number, number, number] {
+export function oklabToLinear(lightness: number, a: number, b: number): [number, number, number] {
     const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
     const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
     const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
