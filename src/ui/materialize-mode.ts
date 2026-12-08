@@ -587,7 +587,13 @@ function createMaterialLibraryComponent(
             filteredMaterials(this: MaterialLibraryViewModel): Material[] {
                 const query = this.query.trim().toUpperCase();
                 if (query) {
-                    return this.state.materials.filter((material) => material.name.toUpperCase().includes(query));
+                    const prefix = `${this.currentFolder}/`;
+                    return this.state.materials.filter((material) =>
+                        (!this.currentFolder ||
+                            material.folderPath === this.currentFolder ||
+                            material.folderPath.startsWith(prefix)) &&
+                        material.name.toUpperCase().includes(query),
+                    );
                 }
                 return this.state.materials.filter((material) => material.folderPath === this.currentFolder);
             },
@@ -740,7 +746,7 @@ function createMaterialLibraryComponent(
             <i class="material-icons">arrow_upward</i>
             Up
           </button>
-          <span v-if="isSearching">Search results</span>
+          <span v-if="isSearching">Search results{{ currentFolder ? ' in ' + currentFolder : '' }}</span>
           <span v-else>{{ currentFolder }}</span>
         </div>
         <div
