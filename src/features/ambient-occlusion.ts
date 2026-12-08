@@ -385,13 +385,12 @@ function paintFaceAO(
     context.putImageData(image, x, y);
 }
 
-function clearLayer(layer: TextureLayer, width: number, height: number): void {
-    const context = layer.canvas.getContext('2d');
-    if (!context) return;
-    context.clearRect(0, 0, width, height);
-}
-
-function bakeTextureAO(texture: Texture, faces: readonly AOFace[], bvh: BVHNode | null): void {
+function bakeTextureAO(
+    texture: Texture,
+    faces: readonly AOFace[],
+    frozen: readonly AOFaceUV[],
+    bvh: BVHNode | null,
+): void {
     if (!ensureTextureLayers(texture)) return;
 
     const width = texture.canvas.width;
@@ -413,11 +412,15 @@ function bakeTextureAO(texture: Texture, faces: readonly AOFace[], bvh: BVHNode 
     texture.layers.push(layer);
 
     try {
-        clearLayer(layer, width, height);
-        const settings = getAOSettings();
-        if (bvh) {
-            const context = layer.canvas.getContext('2d');
-            if (context) {
+        const context = layer.canvas.getContext('2d');
+        if (context) {
+            const kept = previousAO
+                ? frozen.map((uv) => ({uv, image: context.getImageData(uv.x, uv.y, uv.width, uv.height)}))
+                : [];
+            context.clearRect(0, 0, width, height);
+            kept.forEach(({uv, image}) => context.putImageData(image, uv.x, uv.y));
+            if (bvh) {
+                const settings = getAOSettings();
                 faces.forEach((face) => paintFaceAO(context, face, bvh, width, height, settings));
             }
         }
@@ -432,9 +435,16 @@ function bakeTextureAO(texture: Texture, faces: readonly AOFace[], bvh: BVHNode 
 export function bakeAmbientOcclusion(
     facesByTexture: ReadonlyMap<Texture, readonly AOFace[]>,
     cuboids: readonly AOCuboid[],
+    frozenByTexture: ReadonlyMap<Texture, readonly AOFaceUV[]> = new Map(),
 ): void {
     const bvh = cuboids.length > 0 ? buildBVH(cuboids) : null;
-    facesByTexture.forEach((faces, texture) => bakeTextureAO(texture, faces, bvh));
+    const textures = new Set([...facesByTexture.keys(), ...frozenByTexture.keys()]);
+    textures.forEach((texture) => bakeTextureAO(
+        texture,
+        facesByTexture.get(texture) ?? [],
+        frozenByTexture.get(texture) ?? [],
+        bvh,
+    ));
 }
 
 function getFaceUV(face: CubeFace): AOFaceUV | undefined {
@@ -446,9 +456,14 @@ function getFaceUV(face: CubeFace): AOFaceUV | undefined {
     return width > 0 && height > 0 ? {x, y, width, height} : undefined;
 }
 
-export function bakeCubeAmbientOcclusion(cubes: readonly Cube[]): void {
+/**
+ * Rebakes the AO layer of every texture the cubes use. Receivers with auto lighting
+ * disabled keep their current AO unless they are in `forced`.
+ */
+export function bakeCubeAmbientOcclusion(cubes: readonly Cube[], forced: readonly Cube[] = []): void {
     const cuboids: AOCuboid[] = [];
     const facesByTexture = new Map<Texture, AOFace[]>();
+    const frozenByTexture = new Map<Texture, AOFaceUV[]>();
     const linkedTextures = getLinkedTextures();
 
     cubes.forEach((cube) => {
@@ -460,6 +475,7 @@ export function bakeCubeAmbientOcclusion(cubes: readonly Cube[]): void {
             cuboids.push({id: cube.uuid, min: bounds.min, max: bounds.max, transform});
         }
         if (!settings.receive_ao) return;
+        const frozen = !settings.auto_lighting && !forced.includes(cube);
 
         const from: Vec3 = [
             Math.min(cube.from[0], cube.to[0]),
@@ -477,6 +493,10 @@ export function bakeCubeAmbientOcclusion(cubes: readonly Cube[]): void {
             const uv = getFaceUV(face);
             if (!texture || linkedTextures.has(texture) || !uv) return;
 
+            if (frozen) {
+                frozenByTexture.set(texture, [...frozenByTexture.get(texture) ?? [], uv]);
+                return;
+            }
             const faces = facesByTexture.get(texture) ?? [];
             faces.push({
                 cuboidId: cube.uuid,
@@ -490,5 +510,5 @@ export function bakeCubeAmbientOcclusion(cubes: readonly Cube[]): void {
         });
     });
 
-    bakeAmbientOcclusion(facesByTexture, cuboids);
+    bakeAmbientOcclusion(facesByTexture, cuboids, frozenByTexture);
 }

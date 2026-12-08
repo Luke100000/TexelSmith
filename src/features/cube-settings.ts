@@ -24,6 +24,7 @@ export type MaterialInstanceSetting = Exclude<keyof MaterialInstanceData, 'mater
 export interface CubeSettingsData {
     auto_uv: boolean;
     auto_refresh: boolean;
+    auto_lighting: boolean;
     cast_ao: boolean;
     receive_ao: boolean;
     material: MaterialInstanceData | null;
@@ -49,6 +50,7 @@ const MATERIAL_DEFAULTS: Omit<MaterialInstanceData, 'material_id'> = {
 const CUBE_DEFAULTS: Omit<CubeSettingsData, 'material'> = {
     auto_uv: true,
     auto_refresh: true,
+    auto_lighting: true,
     cast_ao: true,
     receive_ao: false,
 };
@@ -144,6 +146,7 @@ export class MaterialInstance implements MaterialInstanceData {
 export class CubeSettings implements CubeSettingsData {
     auto_uv: boolean;
     auto_refresh: boolean;
+    auto_lighting: boolean;
     cast_ao: boolean;
     receive_ao: boolean;
     material: MaterialInstance | null;
@@ -151,6 +154,7 @@ export class CubeSettings implements CubeSettingsData {
     constructor(values: Partial<CubeSettingsData> = {}) {
         this.auto_uv = readBoolean(values.auto_uv, 'auto_uv');
         this.auto_refresh = readBoolean(values.auto_refresh, 'auto_refresh');
+        this.auto_lighting = readBoolean(values.auto_lighting, 'auto_lighting');
         this.cast_ao = readBoolean(values.cast_ao, 'cast_ao');
         this.receive_ao = readBoolean(values.receive_ao, 'receive_ao');
         this.material = MaterialInstance.from(values.material) ?? null;
@@ -166,6 +170,7 @@ export class CubeSettings implements CubeSettingsData {
         return {
             auto_uv: this.auto_uv,
             auto_refresh: this.auto_refresh,
+            auto_lighting: this.auto_lighting,
             cast_ao: this.cast_ao,
             receive_ao: this.receive_ao,
             material: this.material?.toJSON() ?? null,
@@ -217,7 +222,6 @@ export function getMaterialInstance(cube: Cube): MaterialInstance | undefined {
 
 export function setMaterialInstance(cube: Cube, instance: MaterialInstance | null): void {
     const settings = getCubeSettings(cube);
-    if (instance && !settings.material) settings.receive_ao = true;
     settings.material = instance;
     setCubeSettings(cube, settings);
 }

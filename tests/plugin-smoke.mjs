@@ -341,14 +341,19 @@ const originalLayerContext = {
     originalLayerWrites.push({ imageData, x, y });
   },
 };
+const aoLayerKept = [];
 const aoLayerContext = {
   clearRect() {
     aoLayerClears += 1;
   },
+  getImageData(x, y, width, height) {
+    return { kept: true, x, y, width, height };
+  },
   createImageData(width, height) {
     return { width, height, data: new Uint8ClampedArray(width * height * 4) };
   },
-  putImageData() {
+  putImageData(imageData) {
+    if (imageData.kept) aoLayerKept.push(imageData);
     aoLayerWrites += 1;
   },
 };
@@ -794,6 +799,7 @@ const autoPackAction = actions.find(({ id }) => id === 'texelsmith_auto_pack_uvs
 assert.equal(autoPackAction?.options.keybind.keys.key, 'u');
 assert.equal(autoPackAction?.options.keybind.keys.ctrl, true);
 assert.equal(autoPackAction?.options.keybind.keys.alt, true);
+assert.ok(menuActions.includes(autoPackAction));
 const pruneTextureAction = actions.find(({ id }) => id === 'texelsmith_prune_texture');
 assert.equal(pruneTextureAction?.options.keybind.keys.key, 'p');
 assert.equal(pruneTextureAction?.options.keybind.keys.ctrl, true);
@@ -838,9 +844,14 @@ assert.equal(undoCanceled, false);
 context.Outliner.selected.length = 0;
 MockGroup.selected.length = 0;
 assert.equal(textureizeAction.options.condition(), false);
-assert.deepEqual(Object.keys(modes.options), ['edit', 'texelsmith_materialize', 'paint', 'pose']);
+assert.deepEqual(
+  Object.keys(modes.options),
+  ['edit', 'texelsmith_materialize', 'texelsmith_lighting', 'paint', 'pose'],
+);
 assert.ok(outlinerModes.includes('texelsmith_materialize'));
+assert.ok(outlinerModes.includes('texelsmith_lighting'));
 assert.ok(panelsById.textures.condition.modes.includes('texelsmith_materialize'));
+assert.ok(panelsById.textures.condition.modes.includes('texelsmith_lighting'));
 assert.equal(registeredCubeProperty.name, 'texelsmith_settings');
 assert.equal(registeredCubeProperty.type, 'object');
 assert.equal(registeredCubeProperty.options.default, null);
@@ -891,14 +902,23 @@ const materialLibraryPanel = materialPanels.find(
 const globalSettingsPanel = materialPanels.find(
   (panel) => panel.id === 'texelsmith_global_settings',
 );
+const lightingPanel = panelsById.texelsmith_lighting;
+const aoSettingsPanel = panelsById.texelsmith_ao_settings;
 assert.ok(materialLibraryPanel);
 assert.ok(globalSettingsPanel);
+assert.deepEqual(Array.from(lightingPanel.options.condition.modes), ['texelsmith_lighting']);
+assert.deepEqual(Array.from(aoSettingsPanel.options.condition.modes), ['texelsmith_lighting']);
+assert.equal(materialSettingsPanel.options.component.template.includes('receive_ao'), false);
+assert.equal(globalSettingsPanel.options.component.template.includes('AO'), false);
+assert.ok(materialSettingsPanel.options.component.template.includes('@click="autoUV"'));
+assert.ok(materialSettingsPanel.options.component.template.includes('@click="clearOverlay"'));
+assert.ok(lightingPanel.options.component.template.includes("setCubeSetting('auto_uv'"));
 assert.equal(materialSettingsPanel.options.name, 'Cube Settings');
 assert.ok(materialSettingsPanel.options.component.template.includes('v-if="selectedSettings"'));
 assert.ok(materialSettingsPanel.options.component.template.includes('@click="refreshSelectedCubes"'));
 assert.equal(materialSettingsPanel.options.component.template.includes('Paint selected cubes'), false);
-assert.equal(globalSettingsPanel.options.component.data().settings.strength, 1.25);
-assert.ok(globalSettingsPanel.options.component.template.includes('max="2"'));
+assert.equal(aoSettingsPanel.options.component.data().settings.strength, 1.25);
+assert.ok(aoSettingsPanel.options.component.template.includes('max="2"'));
 assert.deepEqual(Array.from(materialLibraryPanel.options.condition.modes), ['texelsmith_materialize']);
 assert.ok(
   materialLibraryPanel.options.component.template.indexOf('terrain') <
@@ -1014,16 +1034,15 @@ await new Promise((resolve) => setTimeout(resolve, 10));
 assert.equal(textureUpdated, true);
 assert.deepEqual(
   Array.from(assignedTexture.layers, (layer) => layer.name),
-  ['generated', 'layer', 'AO'],
+  ['generated', 'layer'],
 );
 assert.equal(assignedTexture.selected_layer.name, 'layer');
 assert.equal(originalLayerWrites.length, 0);
-assert.ok(aoLayerClears > 0);
-assert.ok(aoLayerWrites > 0);
+assert.equal(aoLayerWrites, 0);
 assert.equal(paintedCube.texelsmith_settings.material.material_id, stoneMaterial.id);
 assert.equal(paintedCube.texelsmith_settings.material.axis, 'y');
 assert.equal(paintedCube.texelsmith_settings.material.tiling_mode, 'smart');
-assert.equal(paintedCube.texelsmith_settings.receive_ao, true);
+assert.equal(paintedCube.texelsmith_settings.receive_ao, false);
 
 const aoOnlyCube = {
   uuid: 'ao-only',
@@ -1037,25 +1056,47 @@ const aoOnlyCube = {
 context.Cube.all.splice(0, context.Cube.all.length, aoOnlyCube);
 context.Cube.selected.splice(0, context.Cube.selected.length, aoOnlyCube);
 const materialSettingsComponent = materialSettingsPanel.options.component;
-const aoOnlySettings = materialSettingsComponent.computed.selectedSettings.call(materialSettings);
+const lightingComponent = lightingPanel.options.component;
+const lighting = lightingComponent.data();
+const aoOnlySettings = lightingComponent.computed.selectedSettings.call(lighting);
 assert.equal(aoOnlySettings.material, null);
 assert.equal(aoOnlySettings.cast_ao, true);
 assert.equal(aoOnlySettings.receive_ao, false);
+assert.equal(aoOnlySettings.auto_lighting, true);
 materialSettingsComponent.methods.setCubeSetting.call(materialSettings, 'auto_refresh', false);
-materialSettingsComponent.methods.setCubeSetting.call(materialSettings, 'receive_ao', true);
+lightingComponent.methods.setCubeSetting.call(lighting, 'receive_ao', true);
 await new Promise((resolve) => setTimeout(resolve, 10));
 assert.equal(aoOnlyCube.texelsmith_settings.auto_refresh, false);
 assert.equal(aoOnlyCube.texelsmith_settings.receive_ao, true);
 assert.equal(aoOnlyCube.texelsmith_settings.material, null);
 const materialWritesBeforeAOOnlyRefresh = putImages.length;
 const aoWritesBeforeAOOnlyRefresh = aoLayerWrites;
-await materialSettingsComponent.methods.refreshSelectedCubes.call(materialSettings);
+lightingComponent.methods.refresh.call(lighting);
 assert.equal(putImages.length, materialWritesBeforeAOOnlyRefresh);
 assert.ok(aoLayerWrites > aoWritesBeforeAOOnlyRefresh);
 assert.equal(quickMessage, 'Refreshed ambient occlusion');
-materialSettingsComponent.methods.setCubeSetting.call(materialSettings, 'auto_uv', false);
-materialSettingsComponent.methods.setCubeSetting.call(materialSettings, 'cast_ao', false);
-materialSettingsComponent.methods.setCubeSetting.call(materialSettings, 'receive_ao', false);
+
+// Receivers without auto lighting keep their AO until refreshed while selected.
+lightingComponent.methods.setCubeSetting.call(lighting, 'auto_lighting', false);
+await new Promise((resolve) => setTimeout(resolve, 10));
+assert.equal(aoOnlyCube.texelsmith_settings.auto_lighting, false);
+assert.deepEqual(aoLayerKept.map(({ x, y }) => [x, y]), [[12, 12]]);
+context.Cube.selected.length = 0;
+lightingComponent.methods.refresh.call(lighting);
+assert.equal(aoLayerKept.length, 2);
+context.Cube.selected.push(aoOnlyCube);
+lightingComponent.methods.refresh.call(lighting);
+assert.equal(aoLayerKept.length, 2);
+lightingComponent.methods.setCubeSetting.call(lighting, 'auto_lighting', true);
+
+// The shared Auto UV flag is the same value in both tabs.
+lightingComponent.methods.setCubeSetting.call(lighting, 'auto_uv', false);
+assert.equal(
+  materialSettingsComponent.computed.selectedSettings.call(materialSettings).auto_uv,
+  false,
+);
+lightingComponent.methods.setCubeSetting.call(lighting, 'cast_ao', false);
+lightingComponent.methods.setCubeSetting.call(lighting, 'receive_ao', false);
 await new Promise((resolve) => setTimeout(resolve, 10));
 assert.equal(aoOnlyCube.texelsmith_settings.auto_uv, false);
 assert.equal(aoOnlyCube.texelsmith_settings.cast_ao, false);
@@ -1124,19 +1165,18 @@ assert.deepEqual(
 assert.equal(copiedMaterialCube.texelsmith_settings.auto_uv, false);
 assert.equal(copiedMaterialCube.texelsmith_settings.auto_refresh, false);
 assert.equal(copiedMaterialCube.texelsmith_settings.cast_ao, false);
-assert.equal(copiedMaterialCube.texelsmith_settings.receive_ao, true);
+assert.equal(copiedMaterialCube.texelsmith_settings.receive_ao, false);
 assert.equal(putImages.length, writesBeforePasting + 2);
 assert.equal(quickMessage, 'Pasted stone material settings to 1 cube');
-copiedMaterialCube.texelsmith_settings.receive_ao = false;
-await materialSettingsPanel.options.component.methods.pasteMaterial.call(materialSettings);
-assert.equal(copiedMaterialCube.texelsmith_settings.receive_ao, false);
+await new Promise((resolve) => setTimeout(resolve, 10));
 putImages.length = writesBeforePasting;
 context.Cube.selected.length = 0;
 context.Cube.selected.push(paintedCube);
 const aoWritesBeforeRepaint = aoLayerWrites;
 await materialSettingsPanel.options.component.methods.refreshSelectedCubes.call(materialSettings);
 assert.equal(putImages.length, 4);
-assert.ok(aoLayerWrites > aoWritesBeforeRepaint);
+assert.equal(aoLayerWrites, aoWritesBeforeRepaint);
+assert.equal(quickMessage, 'Refreshed 1 materialized cube');
 assert.deepEqual(Array.from(putImages[2].imageData.data.slice(0, 4)), [255, 255, 255, 255]);
 
 sourcePixels.fill(128);
@@ -1580,9 +1620,10 @@ await new Promise((resolve) => setTimeout(resolve, 10));
 assert.equal(putImages.length, writesBeforeManagedRefresh);
 const aoWritesBeforeManagedRefresh = aoLayerWrites;
 autoRefreshOnlyCube.texelsmith_settings.receive_ao = true;
-globalSettingsPanel.options.component.methods.setStrength.call(
-  globalSettingsPanel.options.component.data(),
-  1.2,
+aoSettingsPanel.options.component.methods.setSetting.call(
+  aoSettingsPanel.options.component.data(),
+  'strength',
+  '1.2',
 );
 await new Promise((resolve) => setTimeout(resolve, 10));
 assert.equal(aoLayerWrites, aoWritesBeforeManagedRefresh);
@@ -1760,7 +1801,8 @@ const sharedC = sharedCube([4, 0, 6, 2]);
 const sharedBlocker = sharedCube([0, 0, 2, 2]);
 context.Cube.all.splice(0, context.Cube.all.length, sharedA, sharedB, sharedC, sharedBlocker);
 context.Cube.selected.splice(0, context.Cube.selected.length, sharedA, sharedB, sharedC);
-autoPackAction.options.click();
+// The Materialize tab's Auto UV button runs the same pack as the action.
+materialSettingsComponent.methods.autoUV.call(materialSettings);
 const [ax1, ay1, ax2, ay2] = sharedA.faces.north.uv;
 assert.notDeepEqual([ax1, ay1, ax2, ay2], [0, 0, 2, 2]);
 assert.deepEqual(Array.from(sharedB.faces.north.uv), [ax2, ay2, ax1, ay1]);
@@ -1768,11 +1810,27 @@ assert.deepEqual(Array.from(sharedC.faces.north.uv), [4, 0, 6, 2]);
 context.Cube.all.length = 0;
 context.Cube.selected.length = 0;
 
+// Clear overlay erases artist layers inside the selected faces only.
+const overlayCube = {
+  from: [0, 0, 0],
+  to: [2, 2, 2],
+  faces: { north: { uv: [2, 4, 6, 8], getTexture: () => assignedTexture } },
+};
+context.Cube.selected.splice(0, context.Cube.selected.length, overlayCube);
+const clearsBeforeOverlay = originalLayerClears.length;
+materialSettingsComponent.methods.clearOverlay.call(materialSettings);
+assert.deepEqual(originalLayerClears.slice(clearsBeforeOverlay), [{ x: 2, y: 4, width: 4, height: 4 }]);
+assert.equal(undoFinishAction, 'Clear overlay');
+assert.equal(quickMessage, 'Cleared the overlay on 1 face');
+assert.equal(assignedTexture.selected_layer.name, 'layer');
+context.Cube.selected.length = 0;
+
 registration.options.onunload();
 assert.equal(deleted, true);
 assert.equal(blockbenchListeners.has('load_project'), false);
 assert.deepEqual(Object.keys(modes.options), ['edit', 'paint', 'pose']);
 assert.equal(outlinerModes.includes('texelsmith_materialize'), false);
+assert.equal(outlinerModes.includes('texelsmith_lighting'), false);
 assert.equal(panelsById.textures.condition.modes.includes('texelsmith_materialize'), false);
 
 console.log('TexelSmith plugin smoke test passed.');

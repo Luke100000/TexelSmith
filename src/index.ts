@@ -3,7 +3,7 @@ import {registerEmbeddedTextureSaves} from './features/embedded-texture-saves';
 import {registerLinkedModels} from './features/linked-models';
 import {registerColorClusterAction} from './ui/color-cluster-action';
 import {registerColorRampAction} from './ui/color-ramp-action';
-import {registerMaterializePanels} from './ui/materialize-mode';
+import {registerTexelSmithModes} from './ui/materialize-mode';
 import {registerRandomizeRotationAction} from './ui/randomize-rotation-action';
 import {registerTextureizeAction} from './ui/textureize-action';
 
@@ -12,7 +12,7 @@ const PLUGIN_ID = 'texel_smith';
 let disposeAction: (() => void) | undefined;
 let disposeEmbeddedTextureSaves: (() => void) | undefined;
 let disposeLinkedModels: (() => void) | undefined;
-let disposeMaterializePanels: (() => void) | undefined;
+let disposeModes: (() => void) | undefined;
 let disposeRandomizeRotation: (() => void) | undefined;
 let disposeColorRamp: (() => void) | undefined;
 let disposeColorCluster: (() => void) | undefined;
@@ -33,7 +33,7 @@ BBPlugin.register(PLUGIN_ID, {
         disposeLinkedModels = registerLinkedModels();
         disposeRandomizeRotation = registerRandomizeRotationAction();
         disposeAction = registerTextureizeAction();
-        disposeMaterializePanels = registerMaterializePanels();
+        disposeModes = registerTexelSmithModes();
         disposeColorRamp = registerColorRampAction();
         disposeColorCluster = registerColorClusterAction();
 
@@ -60,8 +60,8 @@ BBPlugin.register(PLUGIN_ID, {
         disposeLinkedModels?.();
         disposeLinkedModels = undefined;
 
-        disposeMaterializePanels?.();
-        disposeMaterializePanels = undefined;
+        disposeModes?.();
+        disposeModes = undefined;
 
         disposeColorRamp?.();
         disposeColorRamp = undefined;

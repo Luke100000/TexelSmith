@@ -1,3 +1,5 @@
+import {getLinkedTextures} from './linked-models';
+
 export const GENERATED_LAYER_NAME = 'generated';
 export const AO_LAYER_NAME = 'AO';
 
@@ -116,4 +118,53 @@ export function selectGeneratedLayer(texture: Texture): TextureLayer | undefined
 
 export function restoreTextureLayer(texture: Texture, layer: TextureLayer | null | undefined): void {
     restoreArtistLayer(texture, layer);
+}
+
+/**
+ * Clears every artist layer inside the UVs of the cubes' faces, exposing the generated
+ * material layer below. Returns the number of cleared faces.
+ */
+export function clearArtistOverlay(cubes: readonly Cube[]): number {
+    const linkedTextures = getLinkedTextures();
+    const rectsByTexture = new Map<Texture, [number, number, number, number][]>();
+    let faceCount = 0;
+    cubes.forEach((cube) => Object.values(cube.faces).forEach((face) => {
+        const texture = face.getTexture();
+        if (!texture || linkedTextures.has(texture) || !getGeneratedLayer(texture)) return;
+        const [x1, y1, x2, y2] = face.uv;
+        const x = Math.floor(Math.min(x1, x2));
+        const y = Math.floor(Math.min(y1, y2));
+        const width = Math.ceil(Math.max(x1, x2)) - x;
+        const height = Math.ceil(Math.max(y1, y2)) - y;
+        if (width <= 0 || height <= 0) return;
+        rectsByTexture.set(texture, [...rectsByTexture.get(texture) ?? [], [x, y, width, height]]);
+        faceCount += 1;
+    }));
+    if (faceCount === 0) return 0;
+
+    const textures = [...rectsByTexture.keys()];
+    if (typeof Undo !== 'undefined') Undo.initEdit({textures, bitmap: true});
+    try {
+        rectsByTexture.forEach((rects, texture) => {
+            const selectedLayer = texture.selected_layer;
+            try {
+                texture.layers.filter((layer) => !isPluginLayer(layer)).forEach((layer) => {
+                    layer.select();
+                    texture.edit((canvas) => {
+                        const context = canvas.getContext('2d');
+                        rects.forEach(([x, y, width, height]) =>
+                            context?.clearRect(x - layer.offset[0], y - layer.offset[1], width, height));
+                    }, {method: 'canvas', no_undo: true, no_update: true});
+                });
+                texture.updateChangesAfterEdit();
+            } finally {
+                restoreArtistLayer(texture, selectedLayer);
+            }
+        });
+    } catch (error) {
+        if (typeof Undo !== 'undefined') Undo.cancelEdit(true);
+        throw error;
+    }
+    if (typeof Undo !== 'undefined') Undo.finishEdit('Clear overlay');
+    return faceCount;
 }

@@ -6,6 +6,24 @@ const ACTION_ID = 'texelsmith_textureize_selected';
 const AUTO_PACK_ACTION_ID = 'texelsmith_auto_pack_uvs';
 const PRUNE_TEXTURE_ACTION_ID = 'texelsmith_prune_texture';
 
+/** Moves the selected cubes' UVs into free texture space where they overlap or misfit. */
+export function autoPackSelection(): void {
+    try {
+        const packed = autoPackSelectedUVs(Cube.selected);
+        Blockbench.showQuickMessage(
+            packed > 0
+                ? `Auto packed ${packed} face${packed === 1 ? '' : 's'}`
+                : 'No selected UV faces could be packed',
+            2_500,
+        );
+    } catch (error) {
+        Blockbench.showQuickMessage(
+            `Could not auto pack UVs: ${error instanceof Error ? error.message : error}`,
+            3_500,
+        );
+    }
+}
+
 export function registerTextureizeAction(): () => void {
     const autoPackAction = new Action(AUTO_PACK_ACTION_ID, {
         name: 'Auto Pack UVs',
@@ -14,22 +32,7 @@ export function registerTextureizeAction(): () => void {
         category: 'edit',
         keybind: new Keybind({key: 'u', ctrl: true, alt: true}),
         condition: () => Cube.selected.length > 0,
-        click() {
-            try {
-                const packed = autoPackSelectedUVs(Cube.selected);
-                Blockbench.showQuickMessage(
-                    packed > 0
-                        ? `Auto packed ${packed} face${packed === 1 ? '' : 's'}`
-                        : 'No selected UV faces could be packed',
-                    2_500,
-                );
-            } catch (error) {
-                Blockbench.showQuickMessage(
-                    `Could not auto pack UVs: ${error instanceof Error ? error.message : error}`,
-                    3_500,
-                );
-            }
-        },
+        click: autoPackSelection,
     });
 
     const pruneTextureAction = new Action(PRUNE_TEXTURE_ACTION_ID, {
@@ -83,6 +86,7 @@ export function registerTextureizeAction(): () => void {
     });
 
     MenuBar.menus.tools.addAction(action);
+    MenuBar.menus.tools.addAction(autoPackAction);
 
     return () => {
         autoPackAction.delete();
